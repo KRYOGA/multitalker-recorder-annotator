@@ -122,6 +122,10 @@ Each iPad can also film its participant with the front camera, for labelling emo
 - Turn on **Face video** on the iPad before tapping **Arm microphone** (or while armed). A mirrored preview shows
   the framing; it is hidden in the participant view. The admin page shows **cam** on that device, or
   **camera error**.
+- **Sound in face video** (under the Face video switch, remembered per iPad) decides whether the video also
+  records the microphone. It is off by default: the video is picture only, and the audio is the WAV. Turn it on
+  to get the chirps in the video's own sound, which lets `align` place the video from its own chirps. Without
+  it, `align` uses the start time the iPad logged, accurate to tens of milliseconds.
 - Put the iPad on a stand facing the participant, 50–80 cm away. iPads with the front camera on the short edge
   (Lightning models) frame a face best standing upright (portrait). Turn off **Center Stage** in Control Center,
   or the framing zooms and pans during the session.

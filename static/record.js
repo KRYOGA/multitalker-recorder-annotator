@@ -194,8 +194,8 @@ function startVideo(sid) {
   const v = vrec = { sid, mr: null, type: type || "", seq: 0, bytes: 0, start_frame: null, start_server_ms: null,
                      stopped: false, done: false, events: [], settings: camStream.getVideoTracks()[0].getSettings() };
   try {
-    // the mic track goes in too: its sound carries the sync chirps for tools.align
-    const tracks = [...camStream.getVideoTracks(), ...stream.getAudioTracks()];
+    // the mic track goes in only when "Sound in face video" is on; the WAV always has the audio
+    const tracks = [...camStream.getVideoTracks(), ...($("camSound").checked ? stream.getAudioTracks() : [])];
     v.mr = new MediaRecorder(new MediaStream(tracks), {
       ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 2_500_000, audioBitsPerSecond: 64_000 });
   } catch (e) {
@@ -746,6 +746,8 @@ $("label").oninput = () => { const v = cleanLabel($("label").value); if (v !== $
 $("label").onchange = () => { $("label").value = cleanLabel($("label").value) || "spk1"; store.set("label", $("label").value); renderChips(); };
 $("speaker").onchange = () => { store.set("speaker", $("speaker").value); };
 $("camOn").checked = store.get("camOn") === "1";
+$("camSound").checked = store.get("camSound") === "1";
+$("camSound").onchange = () => store.set("camSound", $("camSound").checked ? "1" : "");
 $("camOn").onchange = () => {
   store.set("camOn", $("camOn").checked ? "1" : "");
   if (!armed) return;              // the camera opens when the mic is armed
@@ -785,7 +787,7 @@ setInterval(() => {
   $("pchip").textContent = ctxt;
   $("phint").style.visibility = recording || uploading ? "hidden" : "visible";
   document.body.classList.toggle("recording", recording);
-  $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = recording;
+  $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = $("camSound").disabled = recording;
   $("arm").disabled = recording || arming;
   $("arm").textContent = armed ? "Disarm" : arming ? "Arming…" : "Arm microphone";
   $("arm").className = armed ? "big ghost" : "big";
