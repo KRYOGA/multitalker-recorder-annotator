@@ -104,6 +104,11 @@ input, select, textarea { font: inherit; padding: 11px 12px; border-radius: 10px
 #status { font-size: 1.5rem; font-weight: 800; text-align: center; padding: 10px 0 14px; color: var(--muted); }
 #status.ok { color: var(--ok); } #status.rec { color: var(--rec); } #status.bad { color: var(--bad); font-size: 1.05rem; }
 #setup { display: grid; gap: 12px; }
+#camRow { cursor: pointer; }
+#camInfo.err { color: var(--bad); }
+/* mirrored like a selfie camera, so framing the face feels natural; the recording itself is not mirrored */
+#camPreview { display: block; width: 100%; max-height: 40vh; object-fit: contain;
+              background: #000; border-radius: 12px; transform: scaleX(-1); }
 body.flash { animation: flash .25s 6 alternate; }
 @keyframes flash { to { background: #facc15; } }
 

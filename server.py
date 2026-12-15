@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -232,6 +232,9 @@ class Hub:
                     dev["channel_names"] = d["channel_names"]
                 if d.get("chirp_channel") is not None:
                     dev["chirp_channel"] = d["chirp_channel"]
+                if d.get("camera") == "on":
+                    # face video: the file is named once the first chunk says which format it is
+                    dev["video"] = {"file": None, "mime": None, "camera": d.get("cam", ""), "complete": False}
                 if scenario == "api" and did == ai_devs[0]:
                     # The AI iPad records its mic plus, as one extra channel, exactly what it plays.
                     mic_ch = int(d.get("channels") or 1)
@@ -241,7 +244,7 @@ class Hub:
                     dev["ai_turns"] = []
                 files[did] = open(sdir / f"{key}.f32", "w+b")
             self.session = {"meta": meta, "dir": sdir, "members": members, "files": files,
-                            "finished": set(), "state": "recording"}
+                            "vfiles": {}, "finished": set(), "state": "recording"}
             if scenario == "api":
                 bdid = ai_devs[0]
                 self.bridge = Bridge(agent_cfg, meta["ai"]["instructions"], armed[bdid].get("sample_rate") or 48000,
@@ -275,7 +278,8 @@ class Hub:
                 self.session["meta"]["ai"].update(b.export())
 
     async def device_finished(self, did: str, sid: str, frames: int, events: list,
-                              emotions: list | None = None, ai_turns: list | None = None) -> None:
+                              emotions: list | None = None, ai_turns: list | None = None,
+                              video: dict | None = None) -> None:
         s = self.session
         if not s or sid != s["meta"]["session_id"] or did not in s["members"] or did in s["finished"]:
             return
@@ -286,6 +290,14 @@ class Hub:
             dev["emotions"] = emotions
         if ai_turns is not None and "ai_turns" in dev:
             dev["ai_turns"] = ai_turns
+        if "video" in dev:
+            # the iPad sends "finished" only after the server confirmed every video chunk
+            self._close_video(did)
+            if isinstance(video, dict):
+                dev["video"].update({k: video.get(k) for k in (
+                    "mime", "chunks", "bytes", "slice_ms", "start_frame", "start_server_ms",
+                    "width", "height", "frame_rate", "events")})
+            dev["video"]["complete"] = bool(dev["video"]["file"])
         f = s["files"].pop(did)
         f.flush()
         f.close()
@@ -313,6 +325,9 @@ class Hub:
                 raw_to_wav, s["dir"] / dev["raw_file"], s["dir"] / dev["wav_file"],
                 dev["sample_rate"], dev["channels"])
         s["files"].clear()
+        for did in list(s["vfiles"]):
+            self._close_video(did)
+            s["meta"]["devices"][s["members"][did]]["video"]["incomplete"] = True
         await self._close()
 
     async def _close(self) -> None:
@@ -358,6 +373,40 @@ class Hub:
         f.seek(hdr["start"] * hdr["ch"] * 4)
         f.write(payload)
         return hdr["seq"]
+
+    # ---------- face video chunks ----------
+    def write_video(self, did: str, sid: str, seq: int, mime: str, data: bytes) -> str:
+        """Append one MediaRecorder chunk. The iPad sends them one at a time, in order, and resends one
+        whose answer it did not get, so a chunk we already have is confirmed again but not written twice.
+        Returns "ok", "stale" (session or device no longer expects video: the iPad drops the chunk)
+        or "gap" (a chunk is missing; should not happen)."""
+        s = self.session
+        if not s or sid != s["meta"]["session_id"] or did not in s["members"] or did in s["finished"]:
+            return "stale"
+        key = s["members"][did]
+        v = s["meta"]["devices"][key].get("video")
+        if v is None:
+            return "stale"
+        st = s["vfiles"].get(did)
+        if st is None:
+            if seq != 0:
+                return "stale" if v["file"] else "gap"   # file closed already, or the first chunk is missing
+            ext = ".webm" if "webm" in mime else ".mp4"
+            v["file"], v["mime"] = f"{key}{ext}", mime
+            st = s["vfiles"][did] = {"f": open(s["dir"] / v["file"], "wb"), "next": 0}
+            self._save_meta()
+        if seq < st["next"]:
+            return "ok"
+        if seq > st["next"]:
+            return "gap"
+        st["f"].write(data)
+        st["next"] += 1
+        return "ok"
+
+    def _close_video(self, did: str) -> None:
+        st = self.session["vfiles"].pop(did, None) if self.session else None
+        if st:
+            st["f"].close()
 
 
 hub = Hub()
@@ -437,6 +486,16 @@ async def take(sid: str, name: str):
     return FileResponse(f, media_type="audio/wav")
 
 
+@app.post("/video/{sid}/{did}/{seq}")
+async def video_chunk(sid: str, did: str, seq: int, request: Request, mime: str = ""):
+    """One face-video chunk from an iPad (raw MediaRecorder bytes in the body)."""
+    data = await request.body()
+    r = hub.write_video(did, sid, seq, mime, data)
+    if r == "gap":
+        raise HTTPException(409, "chunk out of order")
+    return {"ok": True, "stale": r == "stale"}
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
@@ -502,7 +561,7 @@ async def ws_endpoint(ws: WebSocket):
                 hub.devices.setdefault(did, {}).update({k: v for k, v in m.items() if k != "type"})
             elif t == "finished" and role == "device":
                 await hub.device_finished(did, m.get("sid"), m["frames"], m.get("events", []),
-                                          m.get("emotions"), m.get("ai_turns"))
+                                          m.get("emotions"), m.get("ai_turns"), m.get("video"))
             elif t == "ai_turn" and role == "device":
                 # live copy of when the AI iPad played each AI turn (frames of its own recording)
                 s = hub.session

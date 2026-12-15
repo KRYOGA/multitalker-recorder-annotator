@@ -139,6 +139,7 @@ function preflight() {
     else if (d.ctx !== "running") issues.push(`${l} audio ${d.ctx}`);
     else if (d.quiet) issues.push(`${l} quiet`);
     else if (d.rot_on && !d.rot_ok) issues.push(`${l} not turned`);
+    if (d.camera === "error") issues.push(`${l} camera error`);
   }
   const labels = devs.filter((d) => d.armed).map((d) => d.label);
   for (const l of new Set(labels)) if (labels.filter((x) => x === l).length > 1) issues.push(`duplicate ${l}`);
@@ -296,12 +297,15 @@ function flagsFor(d, s) {
     if (d.armed && d.ctx !== "running") f.push([`audio ${d.ctx}`, "bad"]);
     if (d.armed && d.quiet) f.push(["quiet", "warn"]);
     if (d.rot_on) f.push(d.rot_ok ? ["✓ turned", "ok"] : ["not turned", "warn"]);
+    if (d.camera === "on") f.push(["cam", ""]);
+    else if (d.camera === "error") f.push(["camera error", "bad"]);
     if (state.build && d.build !== state.build && d.kind !== "loopback") f.push(["old page", "bad"]);
     if (d.kind === "loopback") f.push(["laptop loopback", ""]);
     if (d.ai_speaking) f.push(["AI speaking", "ok"]);
     if (d.problem) f.push(["error", "bad"]);
     if (s && d.armed && !s.members.includes(d.label)) f.push(["not in session", "warn"]);
     if (d.backlog_s > 1.5) f.push([`upload ${d.backlog_s.toFixed(0)}s`, ""]);
+    if (d.video_backlog_mb > 2) f.push([`video ${d.video_backlog_mb.toFixed(0)} MB`, d.video_backlog_mb > 50 ? "warn" : ""]);
   }
   return f;
 }

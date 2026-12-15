@@ -1,7 +1,7 @@
 """Transcribe a session in the browser: waveform, playback and four lines per speech segment
 (text as written, yomigana, pitch accent, romaji; the readings are drafted by tools.reading and then
 corrected, the pitch is filled in by hand: one of L / H / D per mora of the yomigana), plus one emotion
-label per segment.
+label per segment and the ratings below.
 
     python -m tools.annotate recordings/<session>     (or the recordings folder, to pick a session)
 
@@ -13,10 +13,20 @@ is saved in aligned/, next to draft.rttm and utterances.tsv. Otherwise the raw t
 transcript is saved in the session folder (fine for one device; align first when there are several).
 
 Output, rewritten on every change:
-  transcript.json   segments (device, speaker, start, end, emotion, text, kana, pitch, romaji) - what the page
-                    loads again
-  transcript.tsv    speaker, device, start_s, end_s, dur_s, emotion, text, kana, pitch, romaji - the columns of
-                    utterances.tsv plus the transcript lines
+  transcript.json   segments (device, speaker, start, end, emotion, text, kana, pitch, romaji and the ratings)
+                    - what the page loads again
+  transcript.tsv    speaker, device, start_s, end_s, dur_s, emotion, text, kana, pitch, romaji, then the ratings:
+                    valence, arousal, engagement, cognitive_load, certainty, confused, drowsy, dominance, rapport,
+                    politeness - the columns of utterances.tsv plus the transcript lines and the ratings
+
+Ratings, in three panels on the page, each one optional:
+  Affective   valence (1 unpleasant .. 9 pleasant) and arousal (1 sleepy .. 9 aroused), one click on the Affect Grid
+  Cognitive   engagement (1 disengaged .. 9 engaged), cognitive_load (1 effortless .. 9 high mental effort),
+              certainty (1 uncertain .. 9 confident); confused and drowsy are yes/no
+  Social      dominance (1 submissive .. 9 dominant: how the speaker acts toward the others), rapport (1 cold,
+              distant .. 9 warm, connected), politeness (1 blunt, rude .. 9 very polite)
+A scale is empty until someone rates the segment; a yes/no is 1 when marked, else empty. With face video (aligned/video.json from tools.align) the page shows the selected speaker's face in
+sync with the playhead.
 
 Emotion: a segment starts with the emotion the speaker had tapped during most of it (neutral when nothing
 was tapped) and the annotator can change it. The taps themselves are never rewritten: they stay in
@@ -34,6 +44,8 @@ import json
 import os
 import re
 import secrets
+import shutil
+import subprocess
 import threading
 import webbrowser
 from collections import defaultdict
@@ -62,6 +74,13 @@ PEAK_HZ = 200          # waveform resolution sent to the page (min/max pairs per
 ROOM_MICS = ("center", "lav")
 MAX_SEGMENTS, MAX_TEXT = 20000, 5000
 SCRIPTS = ("text", "kana", "pitch", "romaji")  # as written (kanji), yomigana, pitch per mora, romaji
+# Ratings of a segment, by dimension (the transcript.tsv columns, in this order). Scales are 1-9, None when not
+# rated; flags are True when marked. Affective: valence, arousal. Cognitive: engagement, cognitive_load,
+# certainty, confused, drowsy. Social: dominance (how the speaker acts toward the others), rapport, politeness.
+RATINGS = ("valence", "arousal", "engagement", "cognitive_load", "certainty", "confused", "drowsy",
+           "dominance", "rapport", "politeness")
+FLAGS = ("confused", "drowsy")
+SCALES = tuple(k for k in RATINGS if k not in FLAGS)
 DEFAULT_EMOTION = "neutral"  # an id from static/emotions.js; a segment nobody labelled is this
 _save_lock = threading.Lock()
 
@@ -247,15 +266,76 @@ def draft(sdir: Path, meta: dict, tl: str, base: Path, devices: list[str]) -> di
     return {"source": source, "segments": rows}
 
 
+# ---------------- face video ----------------
+_remux_lock = threading.Lock()
+
+
+def face_videos(sdir: Path, tl: str, base: Path) -> dict[str, dict]:
+    """device -> {file, offset, rate, duration} from aligned/video.json (tools.align). The page shows
+    video_time = (aligned_time - offset) / rate. A rendered aligned/<device>.mp4 is already on the timeline."""
+    if tl != "aligned":
+        return {}
+    try:
+        vj = json.loads((base / "video.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for k, v in (vj.get("videos") or {}).items():
+        try:
+            ren, src = str(v.get("aligned") or ""), str(v.get("source") or "")
+            if ren and Path(ren).name == ren and (base / ren).is_file():
+                out[k] = {"file": base / ren, "offset": 0.0, "rate": 1.0, "duration": float(vj.get("length_s") or 0)}
+            elif src and Path(src).name == src and (sdir / src).is_file():
+                out[k] = {"file": sdir / src, "offset": float(v["offset_s"]), "rate": float(v["rate"]),
+                          "duration": float(v.get("duration_s") or 0)}
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def playable(path: Path, base: Path) -> Path:
+    """The iPads' MediaRecorder writes fragmented MP4, which browsers seek in slowly. The page gets a copy with
+    its index at the front: streams copied, not re-encoded, timestamps kept. Made once, in aligned/.cache/."""
+    if path.parent == base or path.suffix != ".mp4" or not shutil.which("ffmpeg"):
+        return path   # a rendered video is a normal MP4 already
+    cache = base / ".cache" / path.name
+    with _remux_lock:
+        if cache.is_file() and cache.stat().st_mtime >= path.stat().st_mtime:
+            return cache
+        cache.parent.mkdir(exist_ok=True)
+        tmp = cache.with_name(cache.stem + ".tmp.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-c", "copy", "-copyts",
+                            "-movflags", "+faststart", str(tmp)], capture_output=True)
+        if r.returncode != 0:
+            tmp.unlink(missing_ok=True)
+            return path
+        os.replace(tmp, cache)
+    return cache
+
+
 # ---------------- transcript ----------------
 def load_transcript(base: Path) -> dict:
     try:
         t = json.loads((base / "transcript.json").read_text())
         segs = [{k: g.get(k, "") for k in ("id", "device", "start", "end", "emotion", *SCRIPTS)}
+                | _ratings(g)
                 for g in t.get("segments", [])]
         return {"rev": int(t.get("rev", 0)), "segments": segs}
     except (OSError, ValueError):
         return {"rev": 0, "segments": []}
+
+
+def _ratings(g: dict) -> dict:
+    return {k: g.get(k) is True if k in FLAGS else _rating(g.get(k)) for k in RATINGS}
+
+
+def _rating(v) -> int | None:
+    """An affect rating: a whole number 1-9, anything else is 'not rated'."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f.is_integer() and 1 <= f <= 9 else None
 
 
 def _emotion_for(ranges: list, s: float, e: float) -> str:
@@ -295,7 +375,8 @@ def save_transcript(sdir: Path, meta: dict, body: dict) -> int:
             raise HTTPException(400, "bad segment")
         segs.append({"id": str(r.get("id", ""))[:32], "device": dev, "speaker": speaker_name(meta, dev),
                      "start": round(s, 3), "end": round(e, 3),
-                     "emotion": emotion or _emotion_for(emo.get(dev, []), s, e), **scripts})
+                     "emotion": emotion or _emotion_for(emo.get(dev, []), s, e), **scripts,
+                     **_ratings(r)})
     segs.sort(key=lambda g: (g["start"], g["device"]))
     with _save_lock:
         rev = load_transcript(base)["rev"]
@@ -305,11 +386,13 @@ def save_transcript(sdir: Path, meta: dict, body: dict) -> int:
         doc = {"version": 1, "session_id": meta.get("session_id", sdir.name), "timeline": tl, "rev": rev,
                "saved_at": datetime.now().isoformat(timespec="seconds"), "segments": segs}
         _write(base / "transcript.json", json.dumps(doc, indent=1, ensure_ascii=False))
-        lines = ["speaker\tdevice\tstart_s\tend_s\tdur_s\temotion\t" + "\t".join(SCRIPTS)]
+        lines = ["speaker\tdevice\tstart_s\tend_s\tdur_s\temotion\t" + "\t".join((*SCRIPTS, *RATINGS))]
         for g in segs:
             scripts = "\t".join(" ".join(g[k].split()) for k in SCRIPTS)  # tabs / newlines would break the table
+            affect = "\t".join(("1" if g[k] else "") if k in FLAGS else ("" if g[k] is None else str(g[k]))
+                               for k in RATINGS)
             lines.append(f"{g['speaker']}\t{g['device']}\t{g['start']:.3f}\t{g['end']:.3f}\t"
-                         f"{g['end'] - g['start']:.3f}\t{g['emotion']}\t{scripts}")
+                         f"{g['end'] - g['start']:.3f}\t{g['emotion']}\t{scripts}\t{affect}")
         _write(base / "transcript.tsv", "\n".join(lines) + "\n")
     return rev
 
@@ -357,9 +440,12 @@ def make_router(rec_dir: Callable[[], Path], pilot=None, overlap=None) -> APIRou
         infos = {k: sf.info(str(f)) for k, f in files.items()}
         emo = emotion_ranges(sdir, meta, tl, base, {k: i.duration for k, i in infos.items()})
         url = f"/api/annotate/s/{quote(sid)}"
+        faces = face_videos(sdir, tl, base)
         tracks = [{"device": k, "speaker": speaker_name(meta, k), "duration": i.duration,
                    "peaks_rate": i.samplerate / max(1, i.samplerate // PEAK_HZ),
-                   "audio": f"{url}/audio/{k}", "peaks": f"{url}/peaks/{k}", "emotions": emo.get(k, [])}
+                   "audio": f"{url}/audio/{k}", "peaks": f"{url}/peaks/{k}", "emotions": emo.get(k, []),
+                   "video": {"url": f"{url}/video/{k}", **{x: faces[k][x] for x in ("offset", "rate", "duration")}}
+                   if k in faces else None}
                   for k, i in infos.items()]
         out = {"id": sid, "name": meta.get("name") or sid, "timeline": tl, "tracks": tracks,
                "mix": f"{url}/audio/mix_mono" if tl == "aligned" and (base / "mix_mono.wav").is_file() else None,
@@ -386,6 +472,16 @@ def make_router(rec_dir: Callable[[], Path], pilot=None, overlap=None) -> APIRou
     @r.get("/api/annotate/s/{sid}/audio/{name}")
     def audio(sid: str, name: str):
         return FileResponse(wav(sid, name), media_type="audio/wav")  # supports Range, so seeking is instant
+
+    @r.get("/api/annotate/s/{sid}/video/{name}")
+    def video(sid: str, name: str):
+        sdir, meta = find(sid)
+        tl, base = timeline(sdir, meta)
+        fv = face_videos(sdir, tl, base).get(name)
+        if not fv:
+            raise HTTPException(404)
+        f = playable(fv["file"], base)
+        return FileResponse(f, media_type="video/webm" if f.suffix == ".webm" else "video/mp4")  # Range: instant seeks
 
     @r.get("/api/annotate/s/{sid}/peaks/{name}")
     def peaks_route(sid: str, name: str):

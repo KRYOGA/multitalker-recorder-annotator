@@ -115,6 +115,27 @@ No device settings are shown. The layout adapts to the orientation (4 × 2 in la
 
 Labels are saved per device in `session.json` as an emotion plus an audio frame position.
 
+## Face video (optional)
+
+Each iPad can also film its participant with the front camera, for labelling emotion from the face afterwards.
+
+- Turn on **Face video** on the iPad before tapping **Arm microphone** (or while armed). A mirrored preview shows
+  the framing; it is hidden in the participant view. The admin page shows **cam** on that device, or
+  **camera error**.
+- Put the iPad on a stand facing the participant, 50–80 cm away. iPads with the front camera on the short edge
+  (Lightning models) frame a face best standing upright (portrait). Turn off **Center Stage** in Control Center,
+  or the framing zooms and pans during the session.
+- While recording, the video (about 720p, 30 fps, 2.5 Mbit/s, roughly 1.1 GB per hour) is sent to the laptop in
+  2-second pieces, retried if Wi-Fi drops. The session is saved only once the whole video has arrived; the admin
+  page shows **video N MB** for a device that is behind.
+- It is saved as `<device>.mp4` next to `<device>.wav`. The video also carries the iPad's microphone at low
+  quality, so the sync chirps are in it. `session.json` lists, per device, under `video`: the file, format, size,
+  resolution, where it starts on that iPad's audio (`start_frame`, to within tens of milliseconds) and
+  camera interruptions (`events`).
+- Keep the iPads plugged in: filming for an hour uses a lot of battery and makes them warm.
+
+Face video identifies people. Make sure your consent form and ethics approval cover it before recording.
+
 ## AI agent in the conversation (optional)
 
 A voice AI can take part in the conversation as one more participant. Pick how it joins under **AI agent** on
@@ -230,6 +251,15 @@ the service sent to `recordings/<session>/ai_events.jsonl`.
   `aligned/utterances.tsv` (`speaker, device, start_s, end_s, dur_s, emotion`). Pass your own corrected segments
   with `--rttm yours.rttm`; `--shift 0.5` moves emotion changes 0.5 s earlier; `--min-piece` merges slivers.
 
+- **Face video**: when a session has face video, `align` also finds the start and end chirp in each video's own
+  sound and writes `aligned/video.json`: per device, `aligned_time = offset_s + rate * video_time` (the video's
+  clock drift is corrected like the audio's). Without a chirp in the video it falls back to where the iPad
+  logged the video's start (accurate to tens of milliseconds). Add `--render-video` to also write
+  `aligned/<device>.mp4`: re-encoded at a constant frame rate, starting at aligned t=0, as long as the aligned
+  WAVs and with that device's aligned sound, so any player shows it in sync. Rendering takes a few minutes per
+  hour of video. Needs ffmpeg (`brew install ffmpeg`). Run it later, without aligning the audio again, with
+  `python -m tools.video recordings/<session> --render`.
+
 If the server crashed mid-session, rebuild the WAVs from the raw files with
 `python -m tools.common recordings/<session>`.
 
@@ -331,13 +361,41 @@ emotion changes inside a segment, **Split** it there and set the two halves.
 What the participant tapped is never rewritten. It stays in `session.json` (and `aligned/emotions.tsv`) and
 shows as a thin strip along the bottom of the lane, so you can compare it with the labels you set.
 
+### Face video and ratings
+
+The panel on the right (switch it with **Face・Affect** in the toolbar) shows the face video and three rating cards:
+
+- **Face**: the selected speaker's face video, muted and following the playhead (playing, paused or after a
+  seek). It appears when the session has face video and was aligned with `tools.align`, which writes
+  `aligned/video.json`. The first time a video is opened the page may take a few seconds: the server makes a
+  copy that browsers can seek in quickly (in `aligned/.cache/`, the picture is not re-encoded).
+- **Affect** (affective states): click the **Affect Grid** (after Russell's affect grid) once to set
+  **valence** (across: 1 unpleasant … 9 pleasant) and **arousal** (up: 1 sleepy … 9 aroused) together. The four
+  corners are Tense · Angry, Excited · Happy, Sad · Bored and Calm · Relaxed, and the middle (5, 5) is neutral.
+- **Cognitive** (認知): **engagement** (1 disengaged … 9 engaged; includes attention), **cognitive load**
+  (1 effortless … 9 high mental effort) and **certainty** (1 uncertain … 9 confident), plus two yes/no
+  switches, **Confused** and **Drowsy**.
+- **Social** (対人): **dominance** (1 submissive … 9 dominant: how the speaker acts toward the others, leading
+  and interrupting or deferring and following), **rapport** (1 cold, distant … 9 warm, connected) and
+  **politeness** (1 blunt, rude … 9 very polite).
+
+All of them rate the selected segment and all are optional. Click a number to set a scale and the same
+number again to remove it; each card's **Clear** removes that card's ratings. A rated segment shows them in
+its row, affective · cognitive · social, e.g. `V7 A3 · E6 L4 confused · D5 R6 P7` (V valence, A arousal,
+E engagement, L cognitive load, C certainty, D dominance, R rapport, P politeness).
+
+The ratings are separate from the emotion label: rate either one, or both. Split gives both halves the
+same ratings; Undo takes back a rating like any other edit.
+
 ### What it saves
 
 Everything is saved as you type, in `aligned/` if the session is aligned and in the session folder otherwise:
 
-- `transcript.tsv`: `speaker, device, start_s, end_s, dur_s, emotion, text, kana, pitch, romaji`. The columns
-  of `utterances.tsv` plus the four lines; `emotion` is the segment's emotion as set on the page. `pitch` has
-  one letter per mora, grouped like the words in `kana`.
+- `transcript.tsv`: `speaker, device, start_s, end_s, dur_s, emotion, text, kana, pitch, romaji, valence,
+  arousal, engagement, cognitive_load, certainty, confused, drowsy, dominance, rapport, politeness`. The
+  columns of `utterances.tsv` plus the four lines and the ratings; `emotion` is the segment's emotion as set
+  on the page. `pitch` has one letter per mora, grouped like the words in `kana`. A scale nobody set is
+  empty; `confused` and `drowsy` are `1` when switched on, otherwise empty.
 - `transcript.json`: the same segments, which the page loads again next time.
 
 Align a session before you transcribe it. A transcript made on the unaligned tracks stays in the session

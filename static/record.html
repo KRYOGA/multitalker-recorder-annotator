@@ -14,7 +14,14 @@
     <input id="label" placeholder="Device name (e.g. spk1, alice, center)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="24">
     <input id="speaker" placeholder="Participant ID (optional)" autocomplete="off" autocapitalize="off">
     <div id="micRow" hidden><select id="mic"><option value="">Default microphone</option></select></div>
+    <label class="row" id="camRow"><span class="grow">Face video (front camera)</span>
+      <span class="switch"><input type="checkbox" id="camOn"><i></i></span></label>
     <button class="big" id="arm">Arm microphone</button>
+  </section>
+
+  <section class="card" id="camCard" hidden>
+    <video id="camPreview" playsinline muted autoplay></video>
+    <div class="row" style="margin-top:8px"><span id="camInfo" class="muted grow">–</span></div>
   </section>
 
   <section class="card">

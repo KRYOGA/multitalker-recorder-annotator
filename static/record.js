@@ -49,6 +49,15 @@ const recentDb = [];
 let quiet = false;
 let emotion = "neutral"; // current emotion; logged with a frame position while recording
 
+// Face video (optional). The camera opens with the mic when "Face video" is on. While recording, a
+// MediaRecorder films it together with the mic (the sound is only there so tools.align can find the
+// chirps in the video). Chunks go up one at a time, in order, and stay in `vqueue` until the server
+// confirms them, so a Wi-Fi drop only delays the upload, as for the audio.
+let camStream = null, camError = "", camLabel = "";
+let vrec = null;              // video of the current recording
+const vqueue = [];            // [{ sid, seq, blob }] oldest first
+let vBusy = false;
+
 // ---------------- networking ----------------
 function connect() {
   ws = new WebSocket(`wss://${location.host}/ws`);
@@ -101,6 +110,7 @@ function describe() {
     label: $("label").value, speaker: $("speaker").value, armed,
     sample_rate: sampleRate, channels, mic: micLabel, ua: navigator.userAgent,
     participant: document.body.classList.contains("participant"), lang, build: BUILD,
+    camera: camStream ? "on" : camError ? "error" : "off", cam: camLabel,
   };
 }
 
@@ -122,17 +132,128 @@ function startRec(sid, ai = false, bargeIn = false) {
           ch: micCh + (ai ? 1 : 0), ai, bargeIn, aiTurns: [], aiOpen: new Map(), aiActive: false };
   if (ai) setAiMode(true);
   logEmotion(emotion); // every recording starts with an emotion label at frame 0
+  if (camStream) startVideo(sid);
 }
 
 function stopRec() {
   rec.stopped = true;
   flush();
+  stopVideo();
   if (rec.ai) {
     setAiMode(false);
     for (const [turn, start] of rec.aiOpen) closeAiTurn(turn, start, rec.framesSent);
     rec.aiOpen.clear();
   }
   checkFinished();
+}
+
+// ---------------- face video ----------------
+// Safari records MP4 (H.264 + AAC); other browsers fall back to WebM. The first type supported wins.
+const VIDEO_TYPES = ['video/mp4;codecs="avc1.42E01E,mp4a.40.2"', "video/mp4", 'video/webm;codecs="vp8,opus"', "video/webm"];
+const VIDEO_SLICE_MS = 2000;
+
+async function openCamera() {
+  camError = "";
+  if (!window.MediaRecorder) { camError = "This Safari can't record video (needs iPadOS 14.5 or newer)."; renderCam(); return; }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
+      facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  } catch (e) {
+    camStream = null;
+    camError = `Camera error: ${e.name || ""} ${e.message || e}`.trim();
+    renderCam();
+    return;
+  }
+  const t = camStream.getVideoTracks()[0];
+  const st = t.getSettings();
+  camLabel = `${st.width || "?"}×${st.height || "?"} · ${Math.round(st.frameRate || 0)} fps`;
+  const log = (type) => { if (vrec && !vrec.stopped) vrec.events.push({ type, server_ms: clock.serverNow() }); };
+  t.onmute = () => log("camera_muted");      // e.g. iPadOS pauses the camera while the page is hidden
+  t.onunmute = () => log("camera_unmuted");
+  t.onended = () => { log("camera_ended"); closeCamera(); camError = "Camera stopped (taken by another app?)"; renderCam(); };
+  $("camPreview").srcObject = camStream;
+  renderCam();
+}
+
+function closeCamera() {
+  if (camStream) camStream.getTracks().forEach((t) => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
+  camStream = null; camLabel = ""; camError = "";
+  $("camPreview").srcObject = null;
+  renderCam();
+}
+
+function renderCam() {
+  $("camCard").hidden = !camStream && !camError;
+  $("camPreview").hidden = !camStream;
+  $("camInfo").textContent = camError || `Recording face video · ${camLabel}`;
+  $("camInfo").classList.toggle("err", !!camError);
+}
+
+function startVideo(sid) {
+  const type = VIDEO_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
+  const v = vrec = { sid, mr: null, type: type || "", seq: 0, bytes: 0, start_frame: null, start_server_ms: null,
+                     stopped: false, done: false, events: [], settings: camStream.getVideoTracks()[0].getSettings() };
+  try {
+    // the mic track goes in too: its sound carries the sync chirps for tools.align
+    const tracks = [...camStream.getVideoTracks(), ...stream.getAudioTracks()];
+    v.mr = new MediaRecorder(new MediaStream(tracks), {
+      ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 2_500_000, audioBitsPerSecond: 64_000 });
+  } catch (e) {
+    v.done = v.stopped = true;
+    v.events.push({ type: "error", server_ms: clock.serverNow(), message: `${e.name || ""} ${e.message || e}`.trim() });
+    camError = "Video recorder failed to start";
+    renderCam();
+    return;
+  }
+  const mime = () => v.mr.mimeType || v.type;
+  v.mr.onstart = () => {
+    // Where the video starts on this iPad's audio timeline (to within tens of ms; the chirps refine it).
+    if (rec && rec.sid === sid) v.start_frame = rec.framesSent + rec.pendFrames;
+    v.start_server_ms = clock.serverNow();
+  };
+  v.mr.ondataavailable = (e) => {
+    if (!e.data || !e.data.size) return;
+    vqueue.push({ sid, seq: v.seq++, blob: e.data, mime: mime() });
+    v.bytes += e.data.size;
+    vpump();
+  };
+  v.mr.onstop = () => { v.done = true; checkFinished(); };
+  v.mr.onerror = (e) => v.events.push({ type: "error", server_ms: clock.serverNow(), message: String((e.error && e.error.message) || e.error || "") });
+  v.mr.start(VIDEO_SLICE_MS);
+}
+
+function stopVideo() {
+  const v = vrec;
+  if (!v || v.stopped) return;
+  v.stopped = true;
+  try { if (v.mr.state !== "inactive") v.mr.stop(); else v.done = true; } catch { v.done = true; }
+  // never let a recorder that does not report "stop" hold the session open
+  setTimeout(() => { if (!v.done) { v.done = true; v.events.push({ type: "no_stop_event" }); checkFinished(); } }, 5000);
+}
+
+// Upload the oldest chunk; the next one only after the server has it, so the file is written in order.
+async function vpump() {
+  if (vBusy || !vqueue.length) return;
+  vBusy = true;
+  const q = vqueue[0];
+  let ok = false;
+  try {
+    const r = await fetch(`/video/${encodeURIComponent(q.sid)}/${encodeURIComponent(deviceId)}/${q.seq}?mime=${encodeURIComponent(q.mime)}`,
+                          { method: "POST", body: q.blob });
+    ok = r.ok;   // also ok when the server no longer wants it (session gone): nothing more to do
+  } catch {}
+  vBusy = false;
+  if (ok) { vqueue.shift(); checkFinished(); vpump(); }
+  else setTimeout(vpump, 1000);
+}
+
+const videoPending = (sid) => vqueue.some((q) => q.sid === sid) || !!(vrec && vrec.sid === sid && !vrec.done);
+
+function videoInfo(v) {
+  const s = v.settings || {};
+  return { mime: (v.mr && v.mr.mimeType) || v.type, chunks: v.seq, bytes: v.bytes, slice_ms: VIDEO_SLICE_MS,
+           start_frame: v.start_frame, start_server_ms: v.start_server_ms,
+           width: s.width || null, height: s.height || null, frame_rate: s.frameRate || null, events: v.events };
 }
 
 // ---------------- AI agent (API scenario) ----------------
@@ -390,10 +511,11 @@ function applyRotate() {
 window.addEventListener("orientationchange", applyRotate);
 
 function checkFinished() {
-  if (!rec || !rec.stopped || rec.finishedSent || queue.size > 0) return;
+  if (!rec || !rec.stopped || rec.finishedSent || queue.size > 0 || videoPending(rec.sid)) return;
   if (!ws || ws.readyState !== 1) return;
   ws.send(JSON.stringify({ type: "finished", sid: rec.sid, frames: rec.framesSent, events: rec.events,
-                          emotions: rec.emotions, ...(rec.ai ? { ai_turns: rec.aiTurns } : {}) }));
+                          emotions: rec.emotions, ...(rec.ai ? { ai_turns: rec.aiTurns } : {}),
+                          ...(vrec && vrec.sid === rec.sid ? { video: videoInfo(vrec) } : {}) }));
   rec.finishedSent = true;
 }
 
@@ -565,6 +687,7 @@ async function arm() {
     micLabel = track.label || "";
     armed = true;
     await keepAwake();
+    if ($("camOn").checked) await openCamera();   // a camera problem is shown on its own; the mic stays armed
   } catch (err) {
     if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
     const hint = /AudioSession/i.test(err.message || "")
@@ -578,6 +701,7 @@ async function arm() {
 // Releases the microphone and audio engine. Used by Disarm (tap or from the admin) and by re-arming.
 async function releaseMic() {
   armed = false; quiet = false; recentDb.length = 0;
+  closeCamera();
   try {
     if (ctx) ctx.onstatechange = null;
     if (node) node.port.onmessage = null;
@@ -621,6 +745,12 @@ $("mic").onchange = () => { store.set("mic", $("mic").value); if (armed && !(rec
 $("label").oninput = () => { const v = cleanLabel($("label").value); if (v !== $("label").value) $("label").value = v; renderChips(); };
 $("label").onchange = () => { $("label").value = cleanLabel($("label").value) || "spk1"; store.set("label", $("label").value); renderChips(); };
 $("speaker").onchange = () => { store.set("speaker", $("speaker").value); };
+$("camOn").checked = store.get("camOn") === "1";
+$("camOn").onchange = () => {
+  store.set("camOn", $("camOn").checked ? "1" : "");
+  if (!armed) return;              // the camera opens when the mic is armed
+  if ($("camOn").checked) openCamera(); else closeCamera();
+};
 
 // ---------------- UI + status ----------------
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -628,6 +758,8 @@ const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 setInterval(() => {
   const recording = !!rec && !rec.stopped;
   const backlogS = [...queue.values()].reduce((a, q) => a + q.buf.byteLength, 0) / (4 * (rec ? rec.ch : Math.max(1, channels)) * (sampleRate || 48000));
+  const vMB = vqueue.reduce((a, q) => a + q.blob.size, 0) / 1e6;
+  const vLeft = vMB >= 0.1 ? ` · video ${vMB.toFixed(1)} MB` : "";
   const db = level.rms > 0 ? 20 * Math.log10(level.rms) : -120;
   const pdb = level.peak > 0 ? 20 * Math.log10(level.peak) : -120;
 
@@ -636,7 +768,7 @@ setInterval(() => {
     status = `● REC ${fmt((performance.now() - rec.startedPerf) / 1000)}`; scls = "rec";
     if (rec.ai) status += rec.aiActive ? " · AI speaking" : " · AI listening";
   }
-  else if (rec && !rec.finishedSent) status = `Uploading… ${backlogS.toFixed(0)} s left`;
+  else if (rec && !rec.finishedSent) status = `Uploading… ${backlogS.toFixed(0)} s left${vLeft}`;
   else if (rec) { status = "Saved ✓"; scls = "ok"; }
   if (problem) { status = `⚠ ${problem}`; scls = "bad"; }
   $("status").textContent = status;
@@ -653,7 +785,7 @@ setInterval(() => {
   $("pchip").textContent = ctxt;
   $("phint").style.visibility = recording || uploading ? "hidden" : "visible";
   document.body.classList.toggle("recording", recording);
-  $("label").disabled = $("speaker").disabled = $("mic").disabled = recording;
+  $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = recording;
   $("arm").disabled = recording || arming;
   $("arm").textContent = armed ? "Disarm" : arming ? "Arming…" : "Arm microphone";
   $("arm").className = armed ? "big ghost" : "big";
@@ -684,6 +816,7 @@ setInterval(() => {
       level_db: db, peak_db: pdb, rtt_ms: clock.rtt, offset_ms: clock.offset,
       ai_speaking: !!(rec && rec.ai && !rec.stopped && rec.aiActive),
       rot_on: rotOn && rotSpeaker(), rot_ok: rs.ok, rot_deg: rs.phase === "track" ? Math.round(rs.delta) : null, backlog_s: backlogS, quiet, emotion, recording, sid: rec ? rec.sid : null, problem,
+      video_backlog_mb: vMB, cam_error: camError,
     }));
   }
   level = { rms: 0, peak: 0 };

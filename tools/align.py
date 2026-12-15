@@ -13,6 +13,9 @@ laptop loopback ["ai", "mic"] or the API-scenario iPad ["mic", "ai"]) are split:
 is the clean AI channel, aligned/<label>_mic.wav the microphone. The chirp is found on the
 "chirp_channel", and the small playback delay between the AI channel and the mic is measured and removed.
 AI turns (and what the AI heard) are written to aligned/ai_timeline.tsv for tools.ai_transcript.
+
+Face videos (session.json devices.<key>.video) are placed on the same timeline by tools.video, which writes
+aligned/video.json; --render-video also writes aligned/<key>.mp4 in sync with the aligned WAVs.
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ from scipy.signal import fftconvolve, hilbert
 
 from tools.combine import combine
 from tools.common import chirp, load_session
+from tools.video import align_videos
 
 BLOCK = 48000 * 10
 
@@ -165,6 +169,8 @@ def main() -> None:
                     help="when no chirp is audible on the reference, align every device by the server timestamps of its "
                          "first sample alone (accuracy roughly 20-100 ms, no drift correction)")
     ap.add_argument("--no-combine", action="store_true", help="don't write combined.wav / mix_mono.wav")
+    ap.add_argument("--render-video", action="store_true",
+                    help="also write aligned/<device>.mp4 for face videos (re-encoded, in sync with the WAVs)")
     args = ap.parse_args()
 
     sdir: Path = args.session
@@ -335,13 +341,15 @@ def main() -> None:
                 if m.get("server_ms"):
                     f.write(f"{start_chirp_aligned + (m['server_ms'] - chirp_srv) / 1000:.3f}\t{m['label']}\n")
     report = {"warnings": warnings, "reference": ref, "sample_rate": sr_out, "length_s": L / sr_out,
-              "start_chirp_at_s": start_chirp_aligned, "detections": det,
+              "start_chirp_at_s": start_chirp_aligned, "origin_samples": t_lo, "clock_only": clock_only, "detections": det,
               "plan": {k: {kk: (round(vv, 3) if isinstance(vv, float) else vv) for kk, vv in v.items()}
                        for k, v in plan.items()}}
     (out_dir / "alignment.json").write_text(json.dumps(report, indent=2))
     print(f"\nAligned {len(plan)} tracks, {L / sr_out:.1f}s each -> {out_dir}")
     if not args.no_combine:
         combine(out_dir, meta)
+    align_videos(sdir, meta, report, render=args.render_video, warnings=warnings,
+                 tol=args.tol, search=args.search, min_conf=args.min_conf)
     if warnings:
         print("\nWARNINGS — check these before trusting the alignment:")
         for w in warnings:
