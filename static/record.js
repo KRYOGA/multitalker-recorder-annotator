@@ -785,6 +785,12 @@ setInterval(() => {
     : uploading ? ["up", `Uploading ${backlogS.toFixed(0)}s`] : !recording && rec ? ["saved", "✓ Saved"] : [null, ""];
   $("pchip").className = ccls ? `show ${ccls}` : "";
   $("pchip").textContent = ctxt;
+  // the same on the front page
+  $("ttime").textContent = $("ptime").textContent;
+  $("tlvl").style.width = $("plvl").style.width;
+  $("tlvl").classList.toggle("hot", pdb > -1);
+  $("tchip").className = $("pchip").className;
+  $("tchip").textContent = ctxt;
   $("phint").style.visibility = recording || uploading ? "hidden" : "visible";
   document.body.classList.toggle("recording", recording);
   $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = $("camSound").disabled = recording;
