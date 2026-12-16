@@ -55,7 +55,7 @@ let emotion = "neutral"; // current emotion; logged with a frame position while 
 // confirms them, so a Wi-Fi drop only delays the upload, as for the audio.
 let camStream = null, camError = "", camLabel = "";
 let vrec = null;              // video of the current recording
-const vqueue = [];            // [{ sid, seq, blob }] oldest first
+let vqueue = [];            // [{ sid, seq, blob }] oldest first
 let vBusy = false;
 
 // ---------------- networking ----------------
@@ -241,6 +241,15 @@ async function vpump() {
     const r = await fetch(`/video/${encodeURIComponent(q.sid)}/${encodeURIComponent(deviceId)}/${q.seq}?mime=${encodeURIComponent(q.mime)}`,
                           { method: "POST", body: q.blob });
     ok = r.ok;   // also ok when the server no longer wants it (session gone): nothing more to do
+    if (!ok && r.status >= 400 && r.status < 500) {
+      // The server refuses this chunk (e.g. 409: it lost the earlier ones, after a restart), and would refuse a retry too.
+      // Giving up on this take's video lets the audio finish; the video is then marked incomplete.
+      vqueue = vqueue.filter((x) => x.sid !== q.sid);
+      if (vrec && vrec.sid === q.sid) { vrec.events.push({ type: "upload_refused", status: r.status, seq: q.seq, server_ms: clock.serverNow() }); camError = `Video upload refused by the server (${r.status}); the video of this take is incomplete`; renderCam(); }
+      vBusy = false;
+      checkFinished();
+      return vpump();
+    }
   } catch {}
   vBusy = false;
   if (ok) { vqueue.shift(); checkFinished(); vpump(); }
@@ -797,7 +806,7 @@ setInterval(() => {
     status = `● REC ${fmt((performance.now() - rec.startedPerf) / 1000)}`; scls = "rec";
     if (rec.ai) status += rec.aiActive ? " · AI speaking" : " · AI listening";
   }
-  else if (rec && !rec.finishedSent) status = `Uploading… ${backlogS.toFixed(0)} s left${vLeft}`;
+  else if (rec && !rec.finishedSent) status = backlogS < 0.5 && !vLeft ? "Finishing video…" : `Uploading… ${backlogS.toFixed(0)} s left${vLeft}`;
   else if (rec) { status = "Saved ✓"; scls = "ok"; }
   if (problem) { status = `⚠ ${problem}`; scls = "bad"; }
   $("status").textContent = status;
@@ -809,7 +818,7 @@ setInterval(() => {
   $("plvl").classList.toggle("hot", pdb > -1);
   const uploading = !recording && rec && !rec.finishedSent;
   const [ccls, ctxt] = problem ? ["bad", "⚠ Tell staff"] : !armed ? ["warn", "Mic off"]
-    : uploading ? ["up", `Uploading ${backlogS.toFixed(0)}s`] : !recording && rec ? ["saved", "✓ Saved"] : [null, ""];
+    : uploading ? ["up", backlogS < 0.5 && !vLeft ? "Finishing video…" : `Uploading ${backlogS.toFixed(0)}s${vLeft}`] : !recording && rec ? ["saved", "✓ Saved"] : [null, ""];
   $("pchip").className = ccls ? `show ${ccls}` : "";
   $("pchip").textContent = ctxt;
   // the same on the front page
