@@ -21,7 +21,11 @@
 <div class="card mono" id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
-const log = (s) => { $("log").textContent += s + "\n"; };
+// every line is also sent to the laptop (recordings/mictest.log), so the result can be read there
+const log = (s) => {
+  $("log").textContent += s + "\n";
+  fetch("/api/mictest", { method: "POST", body: s }).catch(() => {});
+};
 try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
 log(navigator.userAgent);
 
