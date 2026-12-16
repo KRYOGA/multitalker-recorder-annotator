@@ -8,6 +8,11 @@
 
 <div id="tech">
   <div id="status">Not armed</div>
+  <!-- the participant view's timer, status chip and level, so the front page shows them without switching -->
+  <div id="recBar">
+    <div id="tcenter"><span id="tdot"></span><span id="ttime">0:00</span><span id="tchip"></span></div>
+    <div class="pmeter"><div id="tlvl"></div></div>
+  </div>
 
   <section class="card" id="setup">
     <div class="chips" id="posChips"></div>
@@ -16,6 +21,8 @@
     <div id="micRow" hidden><select id="mic"><option value="">Default microphone</option></select></div>
     <label class="row" id="camRow"><span class="grow">Face video (front camera)</span>
       <span class="switch"><input type="checkbox" id="camOn"><i></i></span></label>
+    <label class="row" id="camSoundRow" title="On: the face video also records the microphone (the sync chirps). Off: picture only; the audio WAV is unchanged."><span class="grow">Sound in face video</span>
+      <span class="switch"><input type="checkbox" id="camSound"><i></i></span></label>
     <button class="big" id="arm">Arm microphone</button>
   </section>
 
