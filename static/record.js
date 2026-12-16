@@ -599,7 +599,9 @@ async function populateMics() {
     devs.filter((d) => d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications")
       .forEach((d, i) => sel.append(new Option(d.label || `Input ${i + 1}`, d.deviceId)));
     sel.value = [...sel.options].some((o) => o.value === saved) ? saved : "";
-    $("micRow").hidden = sel.options.length <= 2;  // only worth showing when there is a choice
+    // Shown whenever the iPad lists a microphone by name, even a single one: with an external mic plugged in, the
+    // iPad often lists only that one, and the operator wants to see which input is used (and that it is not the built-in).
+    $("micRow").hidden = sel.options.length < 2;
   } catch {}
 }
 
