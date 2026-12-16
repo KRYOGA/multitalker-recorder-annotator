@@ -58,6 +58,88 @@ let vrec = null;              // video of the current recording
 let vqueue = [];            // [{ sid, seq, blob }] oldest first
 let vBusy = false;
 
+// ---------------- outbox: unsent chunks survive a page reload ----------------
+// Every audio and video chunk is also kept in IndexedDB until the server confirms it. If the page is reloaded
+// (or crashes) the server still holds the session open and tells the new page to "resume": the page then
+// uploads what was left and reports the take as finished. Reloading during a recording still ends that
+// recording (the mic and camera close with the page); what was captured up to then is kept.
+let obDb = null;
+const obOpen = () => obDb || (obDb = new Promise((res) => {
+  try {
+    const r = indexedDB.open("recorder-outbox", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("chunks"); r.result.createObjectStore("meta"); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = r.onblocked = () => res(null);
+  } catch { res(null); }
+}));
+// One transaction; `fn` gets the object store and may return a request whose result is handed back.
+async function ob(store, mode, fn) {
+  try {
+    const db = await obOpen();
+    if (!db) return undefined;
+    return await new Promise((res) => {
+      const tx = db.transaction(store, mode), req = fn(tx.objectStore(store));
+      tx.oncomplete = () => res(req && req.result);
+      tx.onerror = tx.onabort = () => res(undefined);
+    });
+  } catch { return undefined; }
+}
+const obKey = (sid, kind, seq) => `${sid}|${kind}|${String(seq).padStart(9, "0")}`;
+const obRange = (sid) => IDBKeyRange.bound(`${sid}|`, `${sid}|\uffff`);
+const obPut = (c) => ob("chunks", "readwrite", (s) => s.put(c, obKey(c.sid, c.kind, c.seq)));
+const obDel = (sid, kind, seq) => ob("chunks", "readwrite", (s) => s.delete(obKey(sid, kind, seq)));
+const obClear = async (sid) => {
+  await ob("chunks", "readwrite", (s) => s.delete(obRange(sid)));
+  await ob("meta", "readwrite", (s) => s.delete(sid));
+};
+function obSaveMeta() {
+  if (!rec) return;
+  ob("meta", "readwrite", (s) => s.put({
+    sid: rec.sid, did: deviceId, framesSent: rec.framesSent, events: rec.events, emotions: rec.emotions,
+    ai: rec.ai, aiTurns: rec.aiTurns, stopped: rec.stopped,
+    video: vrec && vrec.sid === rec.sid ? videoInfo(vrec) : null, updated: Date.now() }, rec.sid));
+}
+// at page load: forget what is older than 3 days, and never reuse a sequence number that is still stored
+(async () => {
+  const old = (await ob("meta", "readonly", (s) => s.getAll())) || [];
+  for (const m of old) if (Date.now() - (m.updated || 0) > 3 * 864e5) await obClear(m.sid);
+  for (const k of (await ob("chunks", "readonly", (s) => s.getAllKeys())) || []) {
+    const [, kind, seq] = String(k).split("|");
+    if (kind === "a") seqCounter = Math.max(seqCounter, +seq + 1);
+  }
+})();
+
+let recovered = null;   // a take that a page reload cut off: { sid, meta, stop, sent }
+async function recoverSession(m) {
+  const meta = await ob("meta", "readonly", (s) => s.get(m.sid));
+  if (!meta || meta.did !== deviceId) {
+    problem = "This page was reloaded during a session — its recording was lost.";
+    return;
+  }
+  for (const c of (await ob("chunks", "readonly", (s) => s.getAll(obRange(m.sid)))) || []) {
+    if (c.kind === "a") queue.set(c.seq, { buf: c.buf, sent: false, sid: m.sid });
+    else vqueue.push({ sid: m.sid, seq: c.seq, blob: c.blob, mime: c.mime });
+  }
+  vqueue.sort((a, b) => a.seq - b.seq);
+  recovered = { sid: m.sid, meta, stop: m.state === "stopping", sent: false };
+  pump();
+  vpump();
+  checkRecovered();
+}
+
+// The reloaded page reports the cut-off take once the admin has stopped the session and everything is uploaded.
+function checkRecovered() {
+  const r = recovered;
+  if (!r || r.sent || !r.stop || !ws || ws.readyState !== 1) return;
+  if ([...queue.values()].some((q) => q.sid === r.sid) || vqueue.some((q) => q.sid === r.sid)) return;
+  const m = r.meta;
+  ws.send(JSON.stringify({ type: "finished", sid: r.sid, frames: m.framesSent,
+                          events: [...(m.events || []), { type: "page_reloaded", server_ms: clock.serverNow() }],
+                          emotions: m.emotions || [], ...(m.ai ? { ai_turns: m.aiTurns || [] } : {}),
+                          ...(m.video ? { video: m.video } : {}) }));
+  r.sent = true;
+}
+
 // ---------------- networking ----------------
 function connect() {
   ws = new WebSocket(`wss://${location.host}/ws`);
@@ -68,6 +150,7 @@ function connect() {
     for (let i = 0; i < 5; i++) setTimeout(() => clock.ping(ws), i * 150);
     pump();
     checkFinished();
+    checkRecovered();
   };
   ws.onmessage = (e) => (typeof e.data === "string" ? handle(JSON.parse(e.data)) : onAiAudio(e.data));
   ws.onclose = () => setTimeout(connect, 1000);
@@ -77,17 +160,24 @@ function connect() {
 function handle(m) {
   switch (m.type) {
     case "pong": clock.onPong(m); break;
-    case "ack": queue.delete(m.seq); checkFinished(); break;
-    case "saved": if (rec && rec.sid === m.sid) showReview(m); break;
+    case "ack": { const q = queue.get(m.seq); queue.delete(m.seq); if (q) obDel(q.sid, "a", m.seq); checkFinished(); checkRecovered(); break; }
+    case "saved":
+      if (rec && rec.sid === m.sid) showReview(m);
+      if (recovered && recovered.sid === m.sid) recovered = null;
+      obClear(m.sid);
+      break;
     case "start": hideReview(); startRec(m.sid, !!m.ai_bridge, !!m.barge_in); break;
     case "ai_clear": if (node) node.port.postMessage({ type: "clear" }); break;
-    case "stop": if (rec && rec.sid === m.sid) stopRec(); break;
+    case "stop":
+      if (rec && rec.sid === m.sid) stopRec();
+      else if (recovered && recovered.sid === m.sid) { recovered.stop = true; checkRecovered(); }
+      break;
     case "resume":
       if (rec && rec.sid === m.sid) {
         if (m.state === "stopping" && !rec.stopped) stopRec();
-      } else {
-        problem = "This page was reloaded during a session — its recording was lost.";
-      }
+      } else if (!recovered || recovered.sid !== m.sid) {
+        recoverSession(m);   // reloaded: upload what was left, then report the take
+      } else if (m.state === "stopping") { recovered.stop = true; checkRecovered(); }
       break;
     case "assign":
       if (rec && !rec.stopped) break;
@@ -139,6 +229,7 @@ function stopRec() {
   rec.stopped = true;
   flush();
   stopVideo();
+  obSaveMeta();
   if (rec.ai) {
     setAiMode(false);
     for (const [turn, start] of rec.aiOpen) closeAiTurn(turn, start, rec.framesSent);
@@ -213,11 +304,13 @@ function startVideo(sid) {
   };
   v.mr.ondataavailable = (e) => {
     if (!e.data || !e.data.size) return;
-    vqueue.push({ sid, seq: v.seq++, blob: e.data, mime: mime() });
+    const seq = v.seq++;
+    vqueue.push({ sid, seq, blob: e.data, mime: mime() });
+    obPut({ sid, kind: "v", seq, blob: e.data, mime: mime() });
     v.bytes += e.data.size;
     vpump();
   };
-  v.mr.onstop = () => { v.done = true; checkFinished(); };
+  v.mr.onstop = () => { v.done = true; obSaveMeta(); checkFinished(); };
   v.mr.onerror = (e) => v.events.push({ type: "error", server_ms: clock.serverNow(), message: String((e.error && e.error.message) || e.error || "") });
   v.mr.start(VIDEO_SLICE_MS);
 }
@@ -244,6 +337,7 @@ async function vpump() {
     if (!ok && r.status >= 400 && r.status < 500) {
       // The server refuses this chunk (e.g. 409: it lost the earlier ones, after a restart), and would refuse a retry too.
       // Giving up on this take's video lets the audio finish; the video is then marked incomplete.
+      for (const x of vqueue) if (x.sid === q.sid) obDel(x.sid, "v", x.seq);
       vqueue = vqueue.filter((x) => x.sid !== q.sid);
       if (vrec && vrec.sid === q.sid) { vrec.events.push({ type: "upload_refused", status: r.status, seq: q.seq, server_ms: clock.serverNow() }); camError = `Video upload refused by the server (${r.status}); the video of this take is incomplete`; renderCam(); }
       vBusy = false;
@@ -252,7 +346,7 @@ async function vpump() {
     }
   } catch {}
   vBusy = false;
-  if (ok) { vqueue.shift(); checkFinished(); vpump(); }
+  if (ok) { vqueue.shift(); obDel(q.sid, "v", q.seq); checkFinished(); checkRecovered(); vpump(); }
   else setTimeout(vpump, 1000);
 }
 
@@ -551,7 +645,10 @@ function flush() {
   new DataView(msg.buffer).setUint32(0, hb.length, true);
   msg.set(hb, 4);
   msg.set(new Uint8Array(pcm.buffer), 4 + hb.length);
-  queue.set(seqCounter++, { buf: msg.buffer, sent: false });
+  const seq = seqCounter++;
+  queue.set(seq, { buf: msg.buffer, sent: false, sid: rec.sid });
+  obPut({ sid: rec.sid, kind: "a", seq, buf: msg.buffer });
+  obSaveMeta();
   rec.framesSent += n;
   rec.pend = [];
   rec.pendFrames = 0;
@@ -808,6 +905,7 @@ setInterval(() => {
   }
   else if (rec && !rec.finishedSent) status = backlogS < 0.5 && !vLeft ? "Finishing video…" : `Uploading… ${backlogS.toFixed(0)} s left${vLeft}`;
   else if (rec) { status = "Saved ✓"; scls = "ok"; }
+  if (recovered && !recovered.sent) { status = `Page reloaded: sending the saved part of the take…${vLeft}`; scls = "ok"; }
   if (problem) { status = `⚠ ${problem}`; scls = "bad"; }
   $("status").textContent = status;
   $("status").className = scls;

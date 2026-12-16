@@ -126,6 +126,11 @@ Each iPad can also film its participant with the front camera, for labelling emo
   records the microphone. It is off by default: the video is picture only, and the audio is the WAV. Turn it on
   to get the chirps in the video's own sound, which lets `align` place the video from its own chirps. Without
   it, `align` uses the start time the iPad logged, accurate to tens of milliseconds.
+- **If the page is reloaded** during or just after a take, nothing already captured is lost: the recorder keeps
+  every chunk in the iPad's own storage until the laptop confirms it, and the reloaded page uploads what was left
+  and reports the take (the admin page shows the session once you press Stop). A reload during recording still
+  ends that recording, because the microphone and camera close with the page; the take is cut where it happened
+  and the device's events list `page_reloaded`. This needs the laptop's server to keep running.
 - Put the iPad on a stand facing the participant, 50–80 cm away. iPads with the front camera on the short edge
   (Lightning models) frame a face best standing upright (portrait). Turn off **Center Stage** in Control Center,
   or the framing zooms and pans during the session.
