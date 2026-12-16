@@ -496,6 +496,16 @@ async def video_chunk(sid: str, did: str, seq: int, request: Request, mime: str 
     return {"ok": True, "stale": r == "stale"}
 
 
+@app.post("/api/mictest")
+async def mictest_log(request: Request):
+    """Lines from static/mictest.html, appended to recordings/mictest.log so a test on an iPad can be read here."""
+    body = (await request.body())[:4000].decode("utf-8", "replace")
+    REC_DIR.mkdir(parents=True, exist_ok=True)
+    with open(REC_DIR / "mictest.log", "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now().isoformat(timespec='seconds')} {request.client.host if request.client else '?'} {body.strip()}\n")
+    return {"ok": True}
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
