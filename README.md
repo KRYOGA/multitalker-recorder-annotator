@@ -126,6 +126,11 @@ Each iPad can also film its participant with the front camera, for labelling emo
   records the microphone. It is off by default: the video is picture only, and the audio is the WAV. Turn it on
   to get the chirps in the video's own sound, which lets `align` place the video from its own chirps. Without
   it, `align` uses the start time the iPad logged, accurate to tens of milliseconds.
+- **Upload progress.** While a take is being sent, an **Upload** card on the iPad shows one row per file
+  (`spk1.wav` audio and `spk1.mp4` video): MB sent of the total, which chunk it is on, and a dot on the file that
+  is sending now. The summary line shows the percentage, the speed over the last seconds and the time left at that
+  speed. The admin page shows the same per iPad (`upload 62% · 13.1 MB left · 1.6 MB/s · ~10s`). The old
+  "N s left" counted seconds of audio waiting, not time.
 - **If the page is reloaded** during or just after a take, nothing already captured is lost: the recorder keeps
   every chunk in the iPad's own storage until the laptop confirms it, and the reloaded page uploads what was left
   and reports the take (the admin page shows the session once you press Stop). A reload during recording still

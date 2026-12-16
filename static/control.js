@@ -304,8 +304,10 @@ function flagsFor(d, s) {
     if (d.ai_speaking) f.push(["AI speaking", "ok"]);
     if (d.problem) f.push(["error", "bad"]);
     if (s && d.armed && !s.members.includes(d.label)) f.push(["not in session", "warn"]);
-    if (d.backlog_s > 1.5) f.push([`upload ${d.backlog_s.toFixed(0)}s`, ""]);
-    if (d.video_backlog_mb > 2) f.push([`video ${d.video_backlog_mb.toFixed(0)} MB`, d.video_backlog_mb > 50 ? "warn" : ""]);
+    if (d.up_left_mb > 0.3) {   // upload of the take(s) still on the iPad: percent, speed and the time left at that speed
+      const eta = d.up_eta_s == null ? "" : d.up_eta_s < 60 ? ` · ~${Math.ceil(d.up_eta_s)}s` : ` · ~${Math.ceil(d.up_eta_s / 60)} min`;
+      f.push([`upload ${d.up_pct ?? 0}% · ${d.up_left_mb.toFixed(1)} MB left${d.up_mbs != null ? ` · ${d.up_mbs.toFixed(1)} MB/s` : ""}${eta}`, d.up_left_mb > 50 ? "warn" : ""]);
+    } else if (d.backlog_s > 1.5) f.push([`upload ${d.backlog_s.toFixed(0)}s`, ""]);
   }
   return f;
 }

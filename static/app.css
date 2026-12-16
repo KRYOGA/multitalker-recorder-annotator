@@ -104,6 +104,11 @@ input, select, textarea { font: inherit; padding: 11px 12px; border-radius: 10px
 #status { font-size: 1.5rem; font-weight: 800; text-align: center; padding: 10px 0 14px; color: var(--muted); }
 #status.ok { color: var(--ok); } #status.rec { color: var(--rec); } #status.bad { color: var(--bad); font-size: 1.05rem; }
 /* the front page's copy of the participant header: timer, status chip and level */
+/* upload progress card: one row per file */
+.up-row { margin-top: 10px; }
+.up-h { display: flex; justify-content: space-between; gap: 8px; font-size: .85rem; margin-bottom: 4px; }
+.up-name { font-weight: 600; }
+.up-row.live .up-name::before { content: "● "; color: var(--ok); }
 #recBar { margin: -4px 0 14px; display: grid; gap: 8px; }
 #tcenter { display: flex; align-items: center; justify-content: center; gap: 10px; }
 #tdot { width: 12px; height: 12px; border-radius: 50%; background: #4b5563; flex: none; }

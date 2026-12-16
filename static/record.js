@@ -57,6 +57,10 @@ let camStream = null, camError = "", camLabel = "";
 let vrec = null;              // video of the current recording
 let vqueue = [];            // [{ sid, seq, blob }] oldest first
 let vBusy = false;
+// Upload progress of the take(s) still on their way: bytes and chunks put in the queues and confirmed so far,
+// per file kind. Reset once everything is confirmed. `up.samples` gives the speed over the last seconds.
+const upNew = () => ({ a: { tot: 0, done: 0, n: 0, nd: 0 }, v: { tot: 0, done: 0, n: 0, nd: 0 }, samples: [] });
+let up = upNew();
 
 // ---------------- outbox: unsent chunks survive a page reload ----------------
 // Every audio and video chunk is also kept in IndexedDB until the server confirms it. If the page is reloaded
@@ -117,8 +121,8 @@ async function recoverSession(m) {
     return;
   }
   for (const c of (await ob("chunks", "readonly", (s) => s.getAll(obRange(m.sid)))) || []) {
-    if (c.kind === "a") queue.set(c.seq, { buf: c.buf, sent: false, sid: m.sid });
-    else vqueue.push({ sid: m.sid, seq: c.seq, blob: c.blob, mime: c.mime });
+    if (c.kind === "a") { queue.set(c.seq, { buf: c.buf, sent: false, sid: m.sid }); up.a.tot += c.buf.byteLength; up.a.n++; }
+    else { vqueue.push({ sid: m.sid, seq: c.seq, blob: c.blob, mime: c.mime }); up.v.tot += c.blob.size; up.v.n++; }
   }
   vqueue.sort((a, b) => a.seq - b.seq);
   recovered = { sid: m.sid, meta, stop: m.state === "stopping", sent: false };
@@ -160,7 +164,13 @@ function connect() {
 function handle(m) {
   switch (m.type) {
     case "pong": clock.onPong(m); break;
-    case "ack": { const q = queue.get(m.seq); queue.delete(m.seq); if (q) obDel(q.sid, "a", m.seq); checkFinished(); checkRecovered(); break; }
+    case "ack": {
+      const q = queue.get(m.seq);
+      queue.delete(m.seq);
+      if (q) { obDel(q.sid, "a", m.seq); up.a.done += q.buf.byteLength; up.a.nd++; }
+      checkFinished(); checkRecovered();
+      break;
+    }
     case "saved":
       if (rec && rec.sid === m.sid) showReview(m);
       if (recovered && recovered.sid === m.sid) recovered = null;
@@ -305,6 +315,7 @@ function startVideo(sid) {
   v.mr.ondataavailable = (e) => {
     if (!e.data || !e.data.size) return;
     const seq = v.seq++;
+    up.v.tot += e.data.size; up.v.n++;
     vqueue.push({ sid, seq, blob: e.data, mime: mime() });
     obPut({ sid, kind: "v", seq, blob: e.data, mime: mime() });
     v.bytes += e.data.size;
@@ -337,7 +348,7 @@ async function vpump() {
     if (!ok && r.status >= 400 && r.status < 500) {
       // The server refuses this chunk (e.g. 409: it lost the earlier ones, after a restart), and would refuse a retry too.
       // Giving up on this take's video lets the audio finish; the video is then marked incomplete.
-      for (const x of vqueue) if (x.sid === q.sid) obDel(x.sid, "v", x.seq);
+      for (const x of vqueue) if (x.sid === q.sid) { obDel(x.sid, "v", x.seq); up.v.tot -= x.blob.size; up.v.n--; }
       vqueue = vqueue.filter((x) => x.sid !== q.sid);
       if (vrec && vrec.sid === q.sid) { vrec.events.push({ type: "upload_refused", status: r.status, seq: q.seq, server_ms: clock.serverNow() }); camError = `Video upload refused by the server (${r.status}); the video of this take is incomplete`; renderCam(); }
       vBusy = false;
@@ -346,7 +357,7 @@ async function vpump() {
     }
   } catch {}
   vBusy = false;
-  if (ok) { vqueue.shift(); obDel(q.sid, "v", q.seq); checkFinished(); checkRecovered(); vpump(); }
+  if (ok) { vqueue.shift(); up.v.done += q.blob.size; up.v.nd++; obDel(q.sid, "v", q.seq); checkFinished(); checkRecovered(); vpump(); }
   else setTimeout(vpump, 1000);
 }
 
@@ -647,6 +658,7 @@ function flush() {
   msg.set(new Uint8Array(pcm.buffer), 4 + hb.length);
   const seq = seqCounter++;
   queue.set(seq, { buf: msg.buffer, sent: false, sid: rec.sid });
+  up.a.tot += msg.byteLength; up.a.n++;
   obPut({ sid: rec.sid, kind: "a", seq, buf: msg.buffer });
   obSaveMeta();
   rec.framesSent += n;
@@ -890,8 +902,45 @@ $("camOn").onchange = () => {
 // ---------------- UI + status ----------------
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
+const MB = (b) => (b / 1e6).toFixed(b < 1e7 ? 2 : 1);
+const fmtEta = (s) => (s < 60 ? `${Math.ceil(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(Math.ceil(s % 60)).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} min`);
+
+// Progress of the upload: percent, speed over the last ~12 s, and the time left at that speed.
+function uploadStats() {
+  const tot = up.a.tot + up.v.tot, done = up.a.done + up.v.done, left = tot - done;
+  const now = performance.now();
+  up.samples.push({ t: now, d: done });
+  while (up.samples.length > 2 && now - up.samples[0].t > 12000) up.samples.shift();
+  const s0 = up.samples[0], span = (now - s0.t) / 1000;
+  const speed = span >= 2 ? Math.max(0, (done - s0.d) / span) : null;   // bytes per second
+  return { tot, done, left, pct: tot ? Math.floor((100 * done) / tot) : 100, speed, eta: speed > 1000 && left > 0 ? left / speed : null };
+}
+const upShort = (u) => `${u.pct}%${u.eta != null ? ` · about ${fmtEta(u.eta)} left` : u.left > 0 ? " · …" : ""}`;
+
+function renderUpload(u, recording) {
+  const pending = u.left > 0 || (vrec && !vrec.done) || (rec && rec.stopped && !rec.finishedSent);
+  $("upCard").hidden = !(u.tot > 0 && (pending || recording));
+  if ($("upCard").hidden) return;
+  const name = $("label").value || "device";
+  const row = (id, file, k, active, waiting) => {
+    const r = $(id), c = up[k];
+    r.querySelector(".up-name").textContent = file;
+    r.querySelector(".up-st").textContent = `${MB(c.done)} / ${MB(c.tot)} MB · chunk ${Math.min(c.nd + (c.nd < c.n ? 1 : 0), c.n)} of ${c.n}${waiting ? " · waiting to retry" : ""}`;
+    r.querySelector(".meter > div").style.width = `${c.tot ? (100 * c.done) / c.tot : 100}%`;
+    r.classList.toggle("live", active);
+    r.hidden = c.tot === 0;
+  };
+  row("upA", `${name}.wav  audio`, "a", queue.size > 0, false);
+  row("upV", `${name}.mp4  video`, "v", vBusy, vqueue.length > 0 && !vBusy);
+  const sp = u.speed != null ? `${(u.speed / 1e6).toFixed(2)} MB/s (${((u.speed * 8) / 1e6).toFixed(1)} Mbit/s)` : "measuring…";
+  $("upSum").textContent = `${u.pct}% · ${MB(u.done)} / ${MB(u.tot)} MB · ${sp}${u.eta != null ? ` · about ${fmtEta(u.eta)} left` : ""}`;
+}
+
 setInterval(() => {
   const recording = !!rec && !rec.stopped;
+  if (!recording && !queue.size && !vqueue.length && !(vrec && !vrec.done)) up = upNew();   // all confirmed: start counting afresh
+  const u = uploadStats();
+  renderUpload(u, recording);
   const backlogS = [...queue.values()].reduce((a, q) => a + q.buf.byteLength, 0) / (4 * (rec ? rec.ch : Math.max(1, channels)) * (sampleRate || 48000));
   const vMB = vqueue.reduce((a, q) => a + q.blob.size, 0) / 1e6;
   const vLeft = vMB >= 0.1 ? ` · video ${vMB.toFixed(1)} MB` : "";
@@ -903,7 +952,7 @@ setInterval(() => {
     status = `● REC ${fmt((performance.now() - rec.startedPerf) / 1000)}`; scls = "rec";
     if (rec.ai) status += rec.aiActive ? " · AI speaking" : " · AI listening";
   }
-  else if (rec && !rec.finishedSent) status = backlogS < 0.5 && !vLeft ? "Finishing video…" : `Uploading… ${backlogS.toFixed(0)} s left${vLeft}`;
+  else if (rec && !rec.finishedSent) status = u.left <= 0 ? "Finishing…" : `Uploading ${upShort(u)}`;
   else if (rec) { status = "Saved ✓"; scls = "ok"; }
   if (recovered && !recovered.sent) { status = `Page reloaded: sending the saved part of the take…${vLeft}`; scls = "ok"; }
   if (problem) { status = `⚠ ${problem}`; scls = "bad"; }
@@ -916,7 +965,7 @@ setInterval(() => {
   $("plvl").classList.toggle("hot", pdb > -1);
   const uploading = !recording && rec && !rec.finishedSent;
   const [ccls, ctxt] = problem ? ["bad", "⚠ Tell staff"] : !armed ? ["warn", "Mic off"]
-    : uploading ? ["up", backlogS < 0.5 && !vLeft ? "Finishing video…" : `Uploading ${backlogS.toFixed(0)}s${vLeft}`] : !recording && rec ? ["saved", "✓ Saved"] : [null, ""];
+    : uploading ? ["up", u.left <= 0 ? "Finishing…" : `Uploading ${upShort(u)}`] : !recording && rec ? ["saved", "✓ Saved"] : [null, ""];
   $("pchip").className = ccls ? `show ${ccls}` : "";
   $("pchip").textContent = ctxt;
   // the same on the front page
@@ -961,6 +1010,7 @@ setInterval(() => {
       ai_speaking: !!(rec && rec.ai && !rec.stopped && rec.aiActive),
       rot_on: rotOn && rotSpeaker(), rot_ok: rs.ok, rot_deg: rs.phase === "track" ? Math.round(rs.delta) : null, backlog_s: backlogS, quiet, emotion, recording, sid: rec ? rec.sid : null, problem,
       video_backlog_mb: vMB, cam_error: camError,
+      up_pct: u.tot ? u.pct : null, up_left_mb: u.left / 1e6, up_mbs: u.speed != null ? u.speed / 1e6 : null, up_eta_s: u.eta,
     }));
   }
   level = { rms: 0, peak: 0 };
