@@ -591,6 +591,9 @@ function onCtxState() {
   }
 }
 
+// The iPad's own inputs, as Safari names them; anything else listed is an external microphone.
+const BUILTIN_MIC = /\b(ipad|iphone|front|back|bottom|top|built-?in|internal)\b/i;
+
 async function populateMics() {
   try {
     const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
@@ -674,6 +677,15 @@ async function arm() {
   try {
     stream = await openMic($("label").value === "lav" ? 4 : 1);
     await populateMics();  // labels are only available after permission
+    // iPadOS keeps using the built-in microphone for "Default" even with an external one plugged in. Unless the
+    // operator chose "Default microphone" on purpose, switch to the external input as soon as the names are known.
+    const ext = store.get("micPick") === "default" || $("mic").value ? null
+      : [...$("mic").options].find((o) => o.value && !BUILTIN_MIC.test(o.text));
+    if (ext) {
+      $("mic").value = ext.value;
+      stream.getTracks().forEach((tr) => tr.stop());
+      stream = await openMic($("label").value === "lav" ? 4 : 1);
+    }
     store.set("mic", $("mic").value);
     step = "audio engine";
     const track = stream.getAudioTracks()[0];
@@ -743,7 +755,7 @@ async function rearm() {
   await releaseMic();
   await arm();
 }
-$("mic").onchange = () => { store.set("mic", $("mic").value); if (armed && !(rec && !rec.stopped)) rearm(); };
+$("mic").onchange = () => { store.set("mic", $("mic").value); store.set("micPick", $("mic").value ? "" : "default"); if (armed && !(rec && !rec.stopped)) rearm(); };
 $("label").oninput = () => { const v = cleanLabel($("label").value); if (v !== $("label").value) $("label").value = v; renderChips(); };
 $("label").onchange = () => { $("label").value = cleanLabel($("label").value) || "spk1"; store.set("label", $("label").value); renderChips(); };
 $("speaker").onchange = () => { store.set("speaker", $("speaker").value); };
@@ -812,7 +824,7 @@ setInterval(() => {
   $("lvl").classList.toggle("hot", pdb > -1);
   $("db").textContent = armed ? `${db.toFixed(0)} dB` : "–";
   $("info").textContent = [
-    armed ? `${(sampleRate / 1000).toFixed(1)} kHz · ${channels} ch` : "mic off",
+    armed ? `${micLabel || "mic"} · ${(sampleRate / 1000).toFixed(1)} kHz · ${channels} ch` : "mic off",
     ws && ws.readyState === 1 ? "online" : "OFFLINE",
     clock.rtt != null ? `${clock.rtt.toFixed(0)} ms` : "connecting…",
     iosVersion,
