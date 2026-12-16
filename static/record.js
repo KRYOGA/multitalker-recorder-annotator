@@ -594,6 +594,16 @@ function onCtxState() {
 // The iPad's own inputs, as Safari names them; anything else listed is an external microphone.
 const BUILTIN_MIC = /\b(ipad|iphone|front|back|bottom|top|built-?in|internal)\b/i;
 
+const micGot = () => stream?.getAudioTracks()[0]?.label || "";
+let micWarn = "";
+// Closes the open input and asks for the chosen one again, after a pause so Safari lets go of the first one.
+async function reopenMic() {
+  stream.getTracks().forEach((tr) => { tr.onended = null; tr.stop(); });
+  await new Promise((r) => setTimeout(r, 500));
+  try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
+  stream = await openMic($("label").value === "lav" ? 4 : 1);
+}
+
 async function populateMics() {
   try {
     const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
@@ -683,9 +693,10 @@ async function arm() {
       : [...$("mic").options].find((o) => o.value && !BUILTIN_MIC.test(o.text));
     if (ext) {
       $("mic").value = ext.value;
-      stream.getTracks().forEach((tr) => tr.stop());
-      stream = await openMic($("label").value === "lav" ? 4 : 1);
+      await reopenMic();
     }
+    // Did the iPad really give us the input that was asked for? (WebKit can keep the first capture source.)
+    if ($("mic").value && micGot() !== $("mic").selectedOptions[0]?.text) await reopenMic();
     store.set("mic", $("mic").value);
     step = "audio engine";
     const track = stream.getAudioTracks()[0];
@@ -699,6 +710,8 @@ async function arm() {
     sampleRate = ctx.sampleRate;
     channels = micCh = trackCh;
     micLabel = track.label || "";
+    micWarn = $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
+      ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.` : "";
     armed = true;
     await keepAwake();
     if ($("camOn").checked) await openCamera();   // a camera problem is shown on its own; the mic stays armed
@@ -723,7 +736,7 @@ async function releaseMic() {
     if (ctx) await ctx.close();
     if (wakeLock) { await wakeLock.release(); wakeLock = null; }
   } catch {}
-  stream = ctx = node = outGain = null; sampleRate = 0; channels = micCh = 0; micLabel = ""; interruptedAt = null;
+  stream = ctx = node = outGain = null; sampleRate = 0; channels = micCh = 0; micLabel = micWarn = ""; interruptedAt = null;
   if (/^(Audio|Microphone)/.test(problem)) problem = "";
   try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch {}
 }
@@ -819,6 +832,8 @@ setInterval(() => {
     quiet = recentDb.length === QUIET_WINDOW && Math.max(...recentDb) < QUIET_DB;
   } else { recentDb.length = 0; quiet = false; }
   $("quietWarn").style.display = quiet ? "" : "none";
+  $("micWarn").textContent = armed ? micWarn : "";
+  $("micWarn").style.display = armed && micWarn ? "" : "none";
 
   $("lvl").style.width = `${Math.max(0, Math.min(100, (db + 60) * (100 / 60)))}%`;
   $("lvl").classList.toggle("hot", pdb > -1);
