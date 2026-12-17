@@ -865,7 +865,11 @@ async function arm() {
     micWarn = micRefused && $("mic").value
       ? `Safari refused to open “${$("mic").selectedOptions[0]?.text}” (${micRefused}). Recording from “${micLabel}” instead.`
       : $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
-      ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.` : "";
+      ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.`
+      // Safari's label is not proof: on iPadOS 18 and 26 an external Lightning mic (Shure MV88) was reported as the
+      // input while the sound still came from the built-in mic (same noise floor and spectrum as with it unplugged).
+      : micLabel && !BUILTIN_MIC.test(micLabel)
+      ? `Safari says “${micLabel}”, but some iPads still record from the built-in mic. Tap the external mic and watch the level to check.` : "";
     armed = true;
     mlog(`armed: recording from “${micLabel}”, select “${$("mic").selectedOptions[0]?.text}”, ${trackCh} ch, ${sampleRate} Hz${micWarn ? ", WARNING: " + micWarn : ""}`);
     await keepAwake();
