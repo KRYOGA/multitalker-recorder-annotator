@@ -112,7 +112,19 @@ async function knock(dev, card) {
     try {
       const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
       if (dev.deviceId) audio.deviceId = { exact: dev.deviceId };
-      const st = await navigator.mediaDevices.getUserMedia({ audio });
+      let st;
+      try { st = await navigator.mediaDevices.getUserMedia({ audio }); }
+      catch (e1) {
+        // Refused: what does Safari list right now, and does a fresh id (or a short wait) work?
+        const now = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+        log(`  #${i} ${e1.name}; Safari now lists: ${now.map((d) => `${d.label} id=${d.deviceId.slice(0, 8)}`).join(" | ") || "nothing"}`);
+        const f = now.find((d) => d.label === dev.label);
+        if (!f) throw e1;
+        await new Promise((r) => setTimeout(r, 1500));
+        audio.deviceId = { exact: f.deviceId };
+        st = await navigator.mediaDevices.getUserMedia({ audio });
+        log(`  #${i} retry with fresh id after 1.5 s: OK`);
+      }
       const t = st.getAudioTracks()[0];
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       await ctx.resume();
