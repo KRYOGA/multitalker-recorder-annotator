@@ -737,22 +737,43 @@ async function populateMics() {
 }
 
 let micRefused = "";
+// Polls Safari's input list until the input with this id is listed again, for up to `ms`. A Lightning/USB microphone
+// drops out of the list for several seconds after an open input is closed (seen on iPadOS 18 and 26 with a Shure MV88).
+async function waitForInput(id, ms) {
+  for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise((r) => setTimeout(r, 500))) {
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      if (devs.some((d) => d.kind === "audioinput" && d.deviceId === id)) return true;
+    } catch {}
+  }
+  return false;
+}
+
 async function openMic(wantCh) {
   micRefused = "";
   const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
                  channelCount: { ideal: wantCh } };
-  const id = $("mic").value;
+  // On the first open the list is still empty, so use the input remembered from last time, if any: asking for
+  // "default" first and switching afterwards is what makes the external mic vanish from the list.
+  const id = $("mic").value || (store.get("micPick") === "default" ? "" : store.get("mic") || "");
   const gum = (a) => navigator.mediaDevices.getUserMedia({ audio: a });
   if (!id) return gum(base);
+  const named = $("mic").selectedOptions[0]?.value === id ? $("mic").selectedOptions[0].text : "the chosen microphone";
   try {
     return await gum({ ...base, deviceId: { exact: id } });
   } catch (e) {
     if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e;
-    // The iPad lists this input but will not open it (Safari does this with some external mics). Record from the
-    // default input instead, but keep the choice shown, so the warning below says what is really happening.
-    micRefused = e.name;
-    return gum(base);
   }
+  // Not listed right now. Give it time to come back, then ask once more.
+  problem = `Waiting for ${named} to show up…`;
+  const back = await waitForInput(id, 15000);
+  if (problem.startsWith("Waiting for")) problem = "";
+  if (back) {
+    try { return await gum({ ...base, deviceId: { exact: id } }); }
+    catch (e) { if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e; micRefused = e.name; }
+  } else micRefused = "not listed";
+  // Still refused: record from the default input, but keep the choice shown so the warning says what is happening.
+  return gum(base);
 }
 
 // Builds ctx -> worklet -> (muted) destination for the open stream. Tries the microphone's own
