@@ -101,6 +101,42 @@ async function probe(dev, card) {
   res.textContent = out.join("\n");
 }
 
+
+// Opens this input 6 times in a row (everything closed for 2 s between opens, as the recorder would after a reload),
+// listens 3 s each time and logs label + peak. Tap/knock ONLY the microphone named on the card the whole time.
+async function knock(dev, card) {
+  const res = card.querySelector(".res"), bar = card.querySelector(".bar div");
+  const lines = [];
+  for (let i = 1; i <= 6; i++) {
+    let line;
+    try {
+      const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+      if (dev.deviceId) audio.deviceId = { exact: dev.deviceId };
+      const st = await navigator.mediaDevices.getUserMedia({ audio });
+      const t = st.getAudioTracks()[0];
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+      const an = ctx.createAnalyser(); an.fftSize = 1024;
+      ctx.createMediaStreamSource(st).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let peak = 0; const t0 = performance.now();
+      await new Promise((done) => { const tick = () => {
+        an.getFloatTimeDomainData(buf);
+        let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v));
+        peak = Math.max(peak, m);
+        bar.style.width = `${Math.min(100, Math.max(0, (20 * Math.log10(m || 1e-5) + 60) * 100 / 60))}%`;
+        if (performance.now() - t0 < 3000) requestAnimationFrame(tick); else done(); }; tick(); });
+      st.getTracks().forEach((x) => x.stop());
+      await ctx.close();
+      line = `#${i} label “${t.label}” peak ${(20 * Math.log10(peak || 1e-5)).toFixed(0)} dB`;
+    } catch (e) { line = `#${i} FAILED ${e.name} ${e.message}`; }
+    lines.push(line);
+    log(`knock “${dev.label || "default"}” ${line}`);
+    res.textContent = lines.join("\n");
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
 $("list").onclick = async () => {
   $("out").textContent = "";
   let devs;
@@ -110,12 +146,12 @@ $("list").onclick = async () => {
   for (const d of [{ deviceId: "", label: "Default (no choice)" }, ...devs.filter((d) => d.deviceId !== "default" && d.deviceId !== "communications")]) {
     const card = document.createElement("div");
     card.className = "card";
-    card.innerHTML = `<b></b><br><button data-m="raw">Test (as the recorder)</button><button data-m="voice">Test (voice processing)</button><button data-m="probe">Try every way to open it</button>
+    card.innerHTML = `<b></b><br><button data-m="raw">Test (as the recorder)</button><button data-m="voice">Test (voice processing)</button><button data-m="probe">Try every way to open it</button><button data-m="knock">Knock test: this input ×6</button>
       <div class="bar"><div></div></div><small class="res"></small>`;
     card.querySelector("b").textContent = d.label || "(no name)";
     card.querySelectorAll("button").forEach((b) => b.onclick = async () => {
       document.querySelectorAll("button").forEach((x) => x.disabled = true);
-      await (b.dataset.m === "probe" ? probe(d, card) : run(d, b.dataset.m, card));
+      await (b.dataset.m === "probe" ? probe(d, card) : b.dataset.m === "knock" ? knock(d, card) : run(d, b.dataset.m, card));
       document.querySelectorAll("button").forEach((x) => x.disabled = false);
     });
     $("out").append(card);
