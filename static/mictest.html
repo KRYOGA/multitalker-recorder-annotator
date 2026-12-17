@@ -41,7 +41,7 @@ async function run(dev, mode, card) {
   if (dev.deviceId) audio.deviceId = { exact: dev.deviceId };
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio }); }
-  catch (e) { res.textContent = `failed: ${e.name} ${e.message}`; return; }
+  catch (e) { res.textContent = `failed: ${e.name} ${e.message}`; log(`asked “${dev.label || "default"}” [${mode}] -> FAILED ${e.name} ${e.message}${e.constraint ? " constraint=" + e.constraint : ""}`); return; }
   const tr = stream.getAudioTracks()[0], st = tr.getSettings();
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   await ctx.resume();
@@ -66,20 +66,56 @@ async function run(dev, mode, card) {
   log(`asked “${dev.label || "default"}” [${mode}] -> got “${tr.label}”, peak ${db.toFixed(0)} dB`);
 }
 
+
+// Opens the input in several different ways, without recording, and logs which ones work and what each returned.
+async function probe(dev, card) {
+  const res = card.querySelector(".res");
+  const fresh = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+  const id = dev.deviceId;
+  const ways = [
+    ["exact id only", () => ({ deviceId: { exact: id } })],
+    ["ideal id only", () => ({ deviceId: { ideal: id } })],
+    ["plain string id", () => ({ deviceId: id })],
+    ["exact id + processing off", () => ({ deviceId: { exact: id }, echoCancellation: false, noiseSuppression: false, autoGainControl: false })],
+    ["exact groupId", async () => { const d = (await fresh()).find((x) => x.deviceId === id); return { groupId: { exact: d ? d.groupId : "none" } }; }],
+    ["exact id after fresh enumerate", async () => { const d = (await fresh()).find((x) => x.label === dev.label); return { deviceId: { exact: d ? d.deviceId : "none" } }; }],
+  ];
+  const sessions = ["play-and-record", "auto", "transient-solo-ambient"];
+  const out = [];
+  for (const sess of sessions) {
+    try { if (navigator.audioSession) navigator.audioSession.type = sess; } catch (e) { log(`audioSession ${sess}: ${e.name}`); }
+    for (const [name, make] of ways) {
+      let line;
+      try {
+        const st = await navigator.mediaDevices.getUserMedia({ audio: await make() });
+        const t = st.getAudioTracks()[0];
+        line = `session=${sess} | ${name}: OK -> “${t.label}”`;
+        st.getTracks().forEach((x) => x.stop());
+      } catch (e) { line = `session=${sess} | ${name}: ${e.name}${e.constraint ? " (" + e.constraint + ")" : ""}`; }
+      out.push(line);
+      log(`probe “${dev.label || "default"}” ${line}`);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
+  res.textContent = out.join("\n");
+}
+
 $("list").onclick = async () => {
   $("out").textContent = "";
   let devs;
   try { devs = await inputs(); } catch (e) { return log(`permission failed: ${e.name} ${e.message}`); }
   log(`inputs: ${devs.map((d) => d.label || "(no name)").join(" | ")}`);
+  devs.forEach((d) => log(`  “${d.label}” id=${d.deviceId.slice(0, 10)}… group=${String(d.groupId).slice(0, 10)}…`));
   for (const d of [{ deviceId: "", label: "Default (no choice)" }, ...devs.filter((d) => d.deviceId !== "default" && d.deviceId !== "communications")]) {
     const card = document.createElement("div");
     card.className = "card";
-    card.innerHTML = `<b></b><br><button data-m="raw">Test (as the recorder)</button><button data-m="voice">Test (voice processing)</button>
+    card.innerHTML = `<b></b><br><button data-m="raw">Test (as the recorder)</button><button data-m="voice">Test (voice processing)</button><button data-m="probe">Try every way to open it</button>
       <div class="bar"><div></div></div><small class="res"></small>`;
     card.querySelector("b").textContent = d.label || "(no name)";
     card.querySelectorAll("button").forEach((b) => b.onclick = async () => {
       document.querySelectorAll("button").forEach((x) => x.disabled = true);
-      await run(d, b.dataset.m, card);
+      await (b.dataset.m === "probe" ? probe(d, card) : run(d, b.dataset.m, card));
       document.querySelectorAll("button").forEach((x) => x.disabled = false);
     });
     $("out").append(card);

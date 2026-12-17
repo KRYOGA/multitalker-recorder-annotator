@@ -736,7 +736,9 @@ async function populateMics() {
   } catch {}
 }
 
+let micRefused = "";
 async function openMic(wantCh) {
+  micRefused = "";
   const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
                  channelCount: { ideal: wantCh } };
   const id = $("mic").value;
@@ -746,7 +748,9 @@ async function openMic(wantCh) {
     return await gum({ ...base, deviceId: { exact: id } });
   } catch (e) {
     if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e;
-    $("mic").value = "";  // saved input is no longer attached
+    // The iPad lists this input but will not open it (Safari does this with some external mics). Record from the
+    // default input instead, but keep the choice shown, so the warning below says what is really happening.
+    micRefused = e.name;
     return gum(base);
   }
 }
@@ -828,7 +832,9 @@ async function arm() {
     sampleRate = ctx.sampleRate;
     channels = micCh = trackCh;
     micLabel = track.label || "";
-    micWarn = $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
+    micWarn = micRefused && $("mic").value
+      ? `Safari refused to open “${$("mic").selectedOptions[0]?.text}” (${micRefused}). Recording from “${micLabel}” instead.`
+      : $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
       ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.` : "";
     armed = true;
     await keepAwake();
