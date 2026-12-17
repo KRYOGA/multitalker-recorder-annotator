@@ -736,19 +736,53 @@ async function populateMics() {
   } catch {}
 }
 
+let micRefused = "";
+// Mic decisions go to recordings/mictest.log on the laptop too, so a wrong input can be debugged without the iPad.
+const mlog = (m) => fetch("/api/mictest", { method: "POST", body: `recorder ${deviceId.slice(0, 6)}: ${m}` }).catch(() => {});
+// Polls Safari's input list until the input with this id is listed again, for up to `ms`. A Lightning/USB microphone
+// drops out of the list for several seconds after an open input is closed (seen on iPadOS 18 and 26 with a Shure MV88).
+async function waitForInput(id, ms) {
+  for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise((r) => setTimeout(r, 500))) {
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      if (devs.some((d) => d.kind === "audioinput" && d.deviceId === id)) return true;
+    } catch {}
+  }
+  return false;
+}
+
 async function openMic(wantCh) {
+  micRefused = "";
   const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
                  channelCount: { ideal: wantCh } };
-  const id = $("mic").value;
+  // On the first open the list is still empty, so use the input remembered from last time, if any: asking for
+  // "default" first and switching afterwards is what makes the external mic vanish from the list.
+  const id = $("mic").value || (store.get("micPick") === "default" ? "" : store.get("mic") || "");
   const gum = (a) => navigator.mediaDevices.getUserMedia({ audio: a });
-  if (!id) return gum(base);
+  mlog(`open: asked for ${id ? "id " + id.slice(0, 8) + " (" + ($("mic").selectedOptions[0]?.text || "remembered") + ")" : "default"}`);
+  if (!id) { const st = await gum(base); mlog(`open: default -> “${st.getAudioTracks()[0]?.label}”`); return st; }
+  const named = $("mic").selectedOptions[0]?.value === id ? $("mic").selectedOptions[0].text : "the chosen microphone";
   try {
-    return await gum({ ...base, deviceId: { exact: id } });
+    const st = await gum({ ...base, deviceId: { exact: id } });
+    mlog(`open: exact id -> “${st.getAudioTracks()[0]?.label}”`);
+    return st;
   } catch (e) {
+    mlog(`open: exact id refused: ${e.name}`);
     if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e;
-    $("mic").value = "";  // saved input is no longer attached
-    return gum(base);
   }
+  // Not listed right now. Give it time to come back, then ask once more.
+  problem = `Waiting for ${named} to show up…`;
+  const back = await waitForInput(id, 15000);
+  if (problem.startsWith("Waiting for")) problem = "";
+  mlog(`open: waited, input ${back ? "is listed again" : "never came back"}`);
+  if (back) {
+    try { const st = await gum({ ...base, deviceId: { exact: id } }); mlog(`open: retry -> “${st.getAudioTracks()[0]?.label}”`); return st; }
+    catch (e) { if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e; micRefused = e.name; }
+  } else micRefused = "not listed";
+  // Still refused: record from the default input, but keep the choice shown so the warning says what is happening.
+  const st = await gum(base);
+  mlog(`open: fell back to default -> “${st.getAudioTracks()[0]?.label}”`);
+  return st;
 }
 
 // Builds ctx -> worklet -> (muted) destination for the open stream. Tries the microphone's own
@@ -828,9 +862,16 @@ async function arm() {
     sampleRate = ctx.sampleRate;
     channels = micCh = trackCh;
     micLabel = track.label || "";
-    micWarn = $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
-      ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.` : "";
+    micWarn = micRefused && $("mic").value
+      ? `Safari refused to open “${$("mic").selectedOptions[0]?.text}” (${micRefused}). Recording from “${micLabel}” instead.`
+      : $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
+      ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.`
+      // Safari's label is not proof: on iPadOS 18 and 26 an external Lightning mic (Shure MV88) was reported as the
+      // input while the sound still came from the built-in mic (same noise floor and spectrum as with it unplugged).
+      : micLabel && !BUILTIN_MIC.test(micLabel)
+      ? `Safari says “${micLabel}”, but some iPads still record from the built-in mic. Tap the external mic and watch the level to check.` : "";
     armed = true;
+    mlog(`armed: recording from “${micLabel}”, select “${$("mic").selectedOptions[0]?.text}”, ${trackCh} ch, ${sampleRate} Hz${micWarn ? ", WARNING: " + micWarn : ""}`);
     await keepAwake();
     if ($("camOn").checked) await openCamera();   // a camera problem is shown on its own; the mic stays armed
   } catch (err) {
