@@ -737,6 +737,8 @@ async function populateMics() {
 }
 
 let micRefused = "";
+// Mic decisions go to recordings/mictest.log on the laptop too, so a wrong input can be debugged without the iPad.
+const mlog = (m) => fetch("/api/mictest", { method: "POST", body: `recorder ${deviceId.slice(0, 6)}: ${m}` }).catch(() => {});
 // Polls Safari's input list until the input with this id is listed again, for up to `ms`. A Lightning/USB microphone
 // drops out of the list for several seconds after an open input is closed (seen on iPadOS 18 and 26 with a Shure MV88).
 async function waitForInput(id, ms) {
@@ -757,23 +759,30 @@ async function openMic(wantCh) {
   // "default" first and switching afterwards is what makes the external mic vanish from the list.
   const id = $("mic").value || (store.get("micPick") === "default" ? "" : store.get("mic") || "");
   const gum = (a) => navigator.mediaDevices.getUserMedia({ audio: a });
-  if (!id) return gum(base);
+  mlog(`open: asked for ${id ? "id " + id.slice(0, 8) + " (" + ($("mic").selectedOptions[0]?.text || "remembered") + ")" : "default"}`);
+  if (!id) { const st = await gum(base); mlog(`open: default -> “${st.getAudioTracks()[0]?.label}”`); return st; }
   const named = $("mic").selectedOptions[0]?.value === id ? $("mic").selectedOptions[0].text : "the chosen microphone";
   try {
-    return await gum({ ...base, deviceId: { exact: id } });
+    const st = await gum({ ...base, deviceId: { exact: id } });
+    mlog(`open: exact id -> “${st.getAudioTracks()[0]?.label}”`);
+    return st;
   } catch (e) {
+    mlog(`open: exact id refused: ${e.name}`);
     if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e;
   }
   // Not listed right now. Give it time to come back, then ask once more.
   problem = `Waiting for ${named} to show up…`;
   const back = await waitForInput(id, 15000);
   if (problem.startsWith("Waiting for")) problem = "";
+  mlog(`open: waited, input ${back ? "is listed again" : "never came back"}`);
   if (back) {
-    try { return await gum({ ...base, deviceId: { exact: id } }); }
+    try { const st = await gum({ ...base, deviceId: { exact: id } }); mlog(`open: retry -> “${st.getAudioTracks()[0]?.label}”`); return st; }
     catch (e) { if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e; micRefused = e.name; }
   } else micRefused = "not listed";
   // Still refused: record from the default input, but keep the choice shown so the warning says what is happening.
-  return gum(base);
+  const st = await gum(base);
+  mlog(`open: fell back to default -> “${st.getAudioTracks()[0]?.label}”`);
+  return st;
 }
 
 // Builds ctx -> worklet -> (muted) destination for the open stream. Tries the microphone's own
@@ -858,6 +867,7 @@ async function arm() {
       : $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
       ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.` : "";
     armed = true;
+    mlog(`armed: recording from “${micLabel}”, select “${$("mic").selectedOptions[0]?.text}”, ${trackCh} ch, ${sampleRate} Hz${micWarn ? ", WARNING: " + micWarn : ""}`);
     await keepAwake();
     if ($("camOn").checked) await openCamera();   // a camera problem is shown on its own; the mic stays armed
   } catch (err) {
