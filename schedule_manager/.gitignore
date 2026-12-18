@@ -1,0 +1,21 @@
+# 環境変数
+.env
+.env*.local
+
+# 開発環境
+.vscode/
+
+# 依存関係・ビルド成果物
+node_modules/
+.next/
+out/
+build/
+coverage/
+*.log
+*.tsbuildinfo
+next-env.d.ts
+
+# Vercel CLI が取得した環境設定とビルド結果
+.vercel/
+
+/docs/topics.local.md

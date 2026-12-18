@@ -1,7 +1,15 @@
 .venv/
 certs/
-recordings/
+/recordings/
+/recorder/recordings/
 __pycache__/
 .DS_Store
 tools/.loopback_id
 *.zip
+
+/.local-backup/
+.env
+.env*.local
+recorder/tools/.loopback_id
+.schedule/
+/.vscode/

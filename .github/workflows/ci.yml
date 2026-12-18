@@ -1,0 +1,197 @@
+name: Recording CI
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: schedule_manager
+
+jobs:
+  recorder:
+    name: Recorder
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: recorder
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests
+      - run: node --input-type=module --check < static/control.js
+
+  check:
+    name: recording-check
+    outputs:
+      schedule_changed: ${{ steps.scope.outputs.changed }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: recording
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci -d recording"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/recording?schema=recording_test_1
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Require the repository dev branch for production PRs
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && (github.head_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository)
+        working-directory: .
+        run: exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check schedule deployment scope
+        id: scope
+        if: github.event_name != 'pull_request'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ -z "$BEFORE" || "$BEFORE" =~ ^0+$ ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BEFORE" "$GITHUB_SHA" -- . ../.github ../docs/api; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            [[ $? == 1 ]] || exit 1
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: schedule_manager/package-lock.json
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:deploy
+      - name: Check schema against the migrated database
+        run: npx --no-install prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+      - run: node --test ../.github/scripts/verify-target.test.mjs
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+
+  deploy:
+    name: Deploy
+    needs: [check, recorder]
+    if: >-
+      github.event_name != 'pull_request' && needs.check.outputs.schedule_changed == 'true' &&
+      ((github.ref == 'refs/heads/dev' && vars.PREVIEW_CD == 'true') ||
+       (github.ref == 'refs/heads/main' && vars.PRODUCTION_CD == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: recording-deploy-${{ github.ref_name }}
+      cancel-in-progress: false
+    environment:
+      name: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      TARGET: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
+      PREVIEW_DB_HOST: ${{ vars.PREVIEW_DB_HOST }}
+      PRODUCTION_DB_HOST: ${{ vars.PRODUCTION_DB_HOST }}
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Verify branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ../.github/scripts/check-tip.sh
+      - name: Prepare Vercel CLI and pull target settings
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${VERCEL_ORG_ID:?}" "${VERCEL_PROJECT_ID:?}" "${VERCEL_TOKEN:?}"
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund vercel@69.2.0
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/cli/node_modules/.bin/vercel" pull --yes --environment="$TARGET" --token="$VERCEL_TOKEN"
+      - name: Verify Neon endpoint and runtime settings
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: node ../.github/scripts/verify-target.mjs
+      - name: Build before database changes
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$TARGET" == production ]]; then flags+=(--prod); fi
+          vercel build "${flags[@]}" --token="$VERCEL_TOKEN"
+      - name: Encrypted pre-migration backup
+        if: github.ref == 'refs/heads/main'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          BACKUP_PUBLIC_KEY: ${{ secrets.BACKUP_PUBLIC_KEY }}
+        run: bash ../.github/scripts/backup.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: recording-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/recording.dump.gpg
+          retention-days: 14
+          if-no-files-found: error
+      - name: Apply migrations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/check-tip.sh
+          DATABASE_URL="$DIRECT_URL" npm run db:deploy
+      - name: Publish the verified build
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$TARGET" == production ]]; then flags+=(--prod); fi
+          url=$(vercel deploy --prebuilt "${flags[@]}" --token="$VERCEL_TOKEN")
+          echo "Deployed $GITHUB_SHA to $url" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    defaults:
+      run:
+        working-directory: .
+    name: Tag production
+    needs: deploy
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the deployed commit without overwriting an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="production-${GITHUB_SHA:0:12}"
+          api="repos/$GITHUB_REPOSITORY/git"
+          if ! gh api "$api/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null; then
+            test "$(gh api "$api/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          fi
