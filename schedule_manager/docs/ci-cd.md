@@ -61,6 +61,21 @@
 </description>
 </details>
 
+## 本番の切り替えと稼働確認
+
+<details>
+<summary>固定 URL を設定し、公開時と必要なときに稼働を確認する</summary>
+<description>
+
+1. GitHub のリポジトリ変数 `SCHEDULE_PRODUCTION_URL` に本番の固定 URL を設定する。例は `https://schedule.example.org`。パスや認証情報は含めない。候補 URL に Vercel の保護がある場合は、production 環境の Secret に [VERCEL_AUTOMATION_BYPASS_SECRET](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation) を登録する。これは候補 URL へのリクエストだけで使う。
+2. 本番では [--prod --skip-domain](https://vercel.com/docs/cli/deploy) で候補を作り、DB と認証設定を確認する `/api/health`、Google プロバイダーの登録を調べる `/api/auth/providers`、`/login` の順に確認する。候補が失敗した場合はドメインを切り替えない。DB 更新は先に完了するため、旧版と互換性のある変更を使う。
+3. 成功後に [vercel promote](https://vercel.com/docs/cli/promote) で切り替え、固定 URL に対して保護を迂回せず再確認する。切り替え後の失敗ではタグ作成を止める。自動では元に戻らないため、DB 互換性を確認し、必要に応じて Vercel で直前の正常な本番デプロイに戻す。
+4. 手動で確認するには、[Schedule availability](../../.github/workflows/schedule-health.yml) を既定ブランチに配置し、GitHub の **Actions → Schedule availability → Run workflow** を選ぶ。定期実行は行わない。失敗時は 5 秒、10 秒待って再試行し、3 回失敗でジョブが失敗する。
+5. GitHub Actions を使わずに DB と認証設定だけを確認する場合は、本番 URL の `/api/health` を開く。正常時は HTTP 200 と `{"status":"ok"}` が返る。HTTP 503 やタイムアウトが発生したら [障害対応](deployment.md#500-エラー時の切り分け) を行う。
+
+</description>
+</details>
+
 ## バックアップと復旧
 
 <details>

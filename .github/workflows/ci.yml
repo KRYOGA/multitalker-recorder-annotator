@@ -82,7 +82,7 @@ jobs:
       - run: npm run db:deploy
       - name: Check schema against the migrated database
         run: npx --no-install prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
-      - run: node --test ../.github/scripts/verify-target.test.mjs
+      - run: node --test ../.github/scripts/*.test.mjs
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test
@@ -121,6 +121,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ../.github/scripts/check-tip.sh
+      - name: Validate production origin before changing the database
+        if: github.ref == 'refs/heads/main'
+        env:
+          SCHEDULE_URL: ${{ vars.SCHEDULE_PRODUCTION_URL }}
+        run: node ../.github/scripts/check-schedule.mjs --validate
       - name: Prepare Vercel CLI and pull target settings
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -163,15 +168,36 @@ jobs:
           set -euo pipefail
           bash ../.github/scripts/check-tip.sh
           DATABASE_URL="$DIRECT_URL" npm run db:deploy
-      - name: Publish the verified build
+      - name: Publish preview or stage production
+        id: stage
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           set -euo pipefail
           flags=()
-          if [[ "$TARGET" == production ]]; then flags+=(--prod); fi
+          if [[ "$TARGET" == production ]]; then flags+=(--prod --skip-domain); fi
           url=$(vercel deploy --prebuilt "${flags[@]}" --token="$VERCEL_TOKEN")
-          echo "Deployed $GITHUB_SHA to $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Built $GITHUB_SHA at $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify production candidate before switching traffic
+        if: github.ref == 'refs/heads/main'
+        env:
+          SCHEDULE_URL: ${{ steps.stage.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node ../.github/scripts/check-schedule.mjs --candidate
+      - name: Switch traffic and verify the public URL
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CANDIDATE: ${{ steps.stage.outputs.url }}
+          SCHEDULE_URL: ${{ vars.SCHEDULE_PRODUCTION_URL }}
+        run: |
+          set -euo pipefail
+          bash ../.github/scripts/check-tip.sh
+          vercel promote "$CANDIDATE" --yes --token="$VERCEL_TOKEN"
+          node ../.github/scripts/check-schedule.mjs
+          echo "Verified $GITHUB_SHA at $SCHEDULE_URL" >> "$GITHUB_STEP_SUMMARY"
 
   release:
     defaults:

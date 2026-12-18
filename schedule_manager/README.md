@@ -6,7 +6,15 @@
 
 管理者は「録音計画」（`/admin/plan`）で対象期間を保存し、チーム管理で話者4名ずつを登録する。チームごとのセッションを作成し、録音計画の各行からトピックと説明を登録する。**対象期間が未設定の間は日程案が表示されない。**
 
-[運用フローとチーム編成](docs/workflow.md) · [トピック記入表](docs/topics.md) · [本番環境の構成案](docs/deployment.md) · [CI/CD と復旧手順](docs/ci-cd.md)
+[運用フローとチーム編成](docs/workflow.md) · [トピック記入表](docs/topics.md) · [24時間運用の設計](docs/deployment.md) · [CI/CD と復旧手順](docs/ci-cd.md)
+
+## 無料枠で24時間利用する場合
+
+個人利用または非商用利用の範囲で Vercel Hobby と Neon Free を使う。DB は利用がないときに自動停止し、次のアクセスで復帰する。復帰時は表示に時間がかかることがある。稼働確認は本番デプロイ時と手動実行時だけ行う。無料枠を使い切ると利用できなくなることがあるため、[利用量の目安](docs/deployment.md#無料枠での運用)を確認する。
+
+参加者は Vercel の固定 HTTPS URL を開き、Google でログインする。日程データは Neon に保存する。公開後は開発用 Mac、Docker、録音サーバーを停止していても日程を管理できる。録音そのものには収録用 Mac が必要になる。
+
+**ローカル起動だけでは公開されない。** [本番設定](docs/deployment.md)と [公開・稼働確認の手順](docs/ci-cd.md)に従い、別回線からログインを確認してから URL を共有する。
 
 ## ローカルでの起動
 
@@ -133,6 +141,6 @@ npm run dev
 
 - アプリは Next.js（App Router）、TypeScript、Tailwind CSS、Auth.js（Google OAuth）を使用する。
 - データは Prisma 経由で PostgreSQL に保存する。テストには Vitest を使用する。
-- 本番では開発者の Mac を停止しても利用できることを要件とする。Vercel と Neon を使用する構成は [本番環境の構成案](docs/deployment.md) を参照。
+- 本番では開発者の Mac を停止しても利用できることを要件とする。Vercel と Neon を使用する構成は [24時間運用の設計](docs/deployment.md) を参照。
 
 [Google Auth 画面](https://console.cloud.google.com/auth/audience?project=schedule-manager-517413)
