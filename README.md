@@ -100,6 +100,15 @@ restart the server. It only reads the public GitHub API and sends nothing about 
 `--no-update-check` to turn it off, or `--repo owner/name --branch name` if you run a fork. A downloaded zip
 (no `.git` folder) can't check for updates.
 
+**Cloned before the annotator moved out?** The name `human-ai-lab/multitalker-annotator` used to redirect to this
+repository and now belongs to the annotator, so a clone whose `origin` still uses it would stop getting recorder
+updates. Point it at this repo once:
+
+```bash
+git remote set-url origin git@github.com:human-ai-lab/multitalker-recorder-annotator.git   # or the https:// URL
+git pull
+```
+
 ## Participant view and labels (optional)
 
 Each speaker iPad can switch to a **participant view**: a simple screen with eight emotion buttons (Neutral,
@@ -290,6 +299,9 @@ cd ../multitalker-annotator
 ```
 
 The `/annotate` page on this server (and the start page's Transcribe button) is gone.
+
+The annotator repo is private to the `human-ai-lab` organization for now: ask a maintainer for access. Recording, aligning
+and the drafts above work without it; only the annotation page needs it.
 `static/emotions.js` is also kept in the annotator: emotion ids are saved in `session.json`, so keep the two
 copies identical.
 
