@@ -294,14 +294,14 @@ repo, [human-ai-lab/multitalker-annotator](https://github.com/human-ai-lab/multi
 session folders this recorder writes. After `align` and `draft_rttm` above:
 
 ```bash
+git clone https://github.com/human-ai-lab/multitalker-annotator ../multitalker-annotator   # once, next to this repo
 cd ../multitalker-annotator
 .venv/bin/python -m tools.annotate ../multitalker-recorder-annotator/recordings/<session>
 ```
 
 The `/annotate` page on this server (and the start page's Transcribe button) is gone.
 
-The annotator repo is private to the `human-ai-lab` organization for now: ask a maintainer for access. Recording, aligning
-and the drafts above work without it; only the annotation page needs it.
+
 `static/emotions.js` is also kept in the annotator: emotion ids are saved in `session.json`, so keep the two
 copies identical.
 
