@@ -524,7 +524,7 @@ def main() -> None:
     g.add_argument("--pilot-id", metavar="Pn", help="this session's id in the pilot: its folder name and timelog id")
     g.add_argument("--annotator", metavar="rN", help="who is annotating (timelog and working file)")
     g.add_argument("--second", action="store_true", help="the independent second annotation: writes final_b.json")
-    g.add_argument("--corpus", type=Path, metavar="PATH", help="the HAI001-dataset folder (default: ../../HAI001-dataset)")
+    g.add_argument("--corpus", type=Path, metavar="PATH", help="the HAI001-dataset folder (default: ../HAI001-dataset)")
     args = ap.parse_args()
 
     path = args.path.resolve()

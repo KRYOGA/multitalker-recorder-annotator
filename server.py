@@ -23,7 +23,6 @@ from pathlib import Path
 
 import uvicorn
 import schedule
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -741,7 +740,6 @@ def lan_ip() -> str:
 
 async def main():
     global REC_DIR
-    load_dotenv(ROOT / '.env')
     REC_DIR = ARGS.out
     REC_DIR.mkdir(parents=True, exist_ok=True)
     cert, key = CERT_DIR / "cert.pem", CERT_DIR / "key.pem"
@@ -765,7 +763,7 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8443)
     ap.add_argument("--http-port", type=int, default=8080)
     ap.add_argument("--out", type=Path, default=REC_DIR, help="folder for recordings")
-    ap.add_argument("--repo", default="KRYOGA/multitalker-recorder-annotator", help="GitHub owner/name to check for updates")
+    ap.add_argument("--repo", default="naadimpra/ipad-multitalker-recorder", help="GitHub owner/name to check for updates")
     ap.add_argument("--branch", default="main")
     ap.add_argument("--no-update-check", action="store_true", help="never contact GitHub")
     ARGS = ap.parse_args()

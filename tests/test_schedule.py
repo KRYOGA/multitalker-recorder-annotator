@@ -79,3 +79,44 @@ class ScheduleTests(IsolatedAsyncioTestCase):
             await self.sync.flush()
         self.assertEqual(self.sync.api.call_count, 2)
         self.assertEqual(json.loads((self.sync.root / "take-take.json").read_text())["state"], "conflict")
+
+
+class CompatibilityTests(IsolatedAsyncioTestCase):
+    async def test_manual_recording_without_schedule(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".env").write_text("SCHEDULE_URL=https://unrelated.example\n")
+            with patch("schedule.__file__", str(root / "schedule.py")), \
+                 patch.dict("os.environ", {}, clear=True), patch.dict("sys.modules", {"dotenv": None}):
+                self.assertIsNone(server.schedule.configure(root))
+            with patch.object(server, "REC_DIR", root), patch.object(server.app.state, "schedule", None):
+                hub = server.Hub()
+                hub.devices["one"] = dict(label="spk1", speaker="S1", ws=AsyncMock(),
+                                          armed=True, sample_rate=16000, channels=1)
+                self.assertFalse(hub.state()["scheduleEnabled"])
+                self.assertIsNone(await hub.start("manual", "B", ""))
+                sid = hub.session["meta"]["session_id"]
+                hub.session["files"]["one"].write(bytes(640))
+                await hub.stop()
+                await hub.device_finished("one", sid, 160, [])
+                meta = json.loads((root / sid / "session.json").read_text())
+                self.assertNotIn("schedule", meta)
+                self.assertEqual(meta["devices"]["spk1"]["speaker_id"], "S1")
+                self.assertTrue((root / sid / "spk1.wav").is_file())
+                self.assertFalse((root / ".schedule").exists())
+
+    def test_root_paths_and_opt_in(self):
+        import tools.init_schedule as init
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(server.REC_DIR, root / "recordings")
+        self.assertEqual(server.CERT_DIR, root / "certs")
+        self.assertEqual(server.STATIC, root / "static")
+        with TemporaryDirectory() as directory, patch.dict("os.environ", {}, clear=True):
+            demo = Path(directory)
+            (demo / "schedule_manager").mkdir()
+            with patch.object(init, "__file__", str(demo / "tools/init_schedule.py")), \
+                 patch("schedule.__file__", str(demo / "schedule.py")), patch("os.umask"):
+                init.main()
+                sync = server.schedule.configure(demo / "recordings")
+                self.assertEqual(sync.url, "http://127.0.0.1:3000")
+                self.assertIn(sync.token, (demo / "schedule_manager/.env.development.local").read_text())

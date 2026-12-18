@@ -1,6 +1,6 @@
 # Recording 日程調整 Web アプリ
 
-[セットアップと録音サーバー連携](../README.md) · [API仕様](../docs/api/openapi.yaml)
+[セットアップと録音サーバー連携](../docs/schedule.md) · [API仕様](../docs/api/openapi.yaml)
 
 研究チームの空き時間から録音日程を提案し、管理者が確定する。録音後はセッションごとに結果を記録し、再収録を含めて研究の進捗を管理する。
 

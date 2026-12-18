@@ -156,9 +156,19 @@ class Schedule:
 
 
 def configure(root):
-    url = os.getenv("SCHEDULE_URL")
+    # Only opt-in configuration may affect the recorder. Leave existing .env files alone.
+    config = Path(__file__).with_name(".env.schedule.local")
+    values = {}
+    if config.is_file():
+        from dotenv import dotenv_values
+        values = dotenv_values(config)
+
+    def setting(name):
+        return os.environ.get(name, values.get(name)) or ""
+
+    url = setting("SCHEDULE_URL")
     if url:
-        return Schedule(root, url, os.getenv("RECORDER_API_TOKEN", ""), os.getenv("RECORDER_CONTROL_KEY", ""))
+        return Schedule(root, url, setting("RECORDER_API_TOKEN"), setting("RECORDER_CONTROL_KEY"))
 
 
 def authorized(request):

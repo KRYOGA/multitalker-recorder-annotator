@@ -125,7 +125,7 @@ def main() -> None:
     ap.add_argument("--pilot-id", required=True)
     ap.add_argument("--engine", choices=["whisper", "sherox"], default="whisper",
                     help="whisper = faster-whisper (any language, GPU); sherox = sherox's NeMo Parakeet CTC Japanese via sherpa-onnx (ja only, CPU)")
-    ap.add_argument("--sherox", type=Path, default=Path(__file__).resolve().parents[3] / "sherox", help="the sherox repo (default: ../../sherox)")
+    ap.add_argument("--sherox", type=Path, default=Path(__file__).resolve().parents[2] / "sherox", help="the sherox repo (default: ../sherox)")
     ap.add_argument("--model-dir", type=Path, default=None, help="sherox model folder (default: <sherox>/models/parakeet-ctc-ja-int8)")
     ap.add_argument("--threads", type=int, default=4, help="sherox CPU threads")
     ap.add_argument("--model", default="large-v3", help="whisper: tiny/base/small/medium/large-v3 or a CTranslate2 model path")

@@ -79,8 +79,8 @@ def validate_ids(pid: str, annotator: str) -> None:
 
 
 def import_corpus(path: Path | None):
-    """The HAI001 `corpus` package: --corpus PATH, else an installed one, else ../../HAI001-dataset next to this repo."""
-    cands = [path] if path else [None, Path(__file__).resolve().parents[3] / "HAI001-dataset"]
+    """The HAI001 `corpus` package: --corpus PATH, else an installed one, else ../HAI001-dataset next to this repo."""
+    cands = [path] if path else [None, Path(__file__).resolve().parents[2] / "HAI001-dataset"]
     for c in cands:
         if c is not None and c.is_dir():
             sys.path.insert(0, str(c))

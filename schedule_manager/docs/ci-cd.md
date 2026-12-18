@@ -9,7 +9,7 @@
 | 同一リポジトリの `dev` から `main` への PR | 検証のみ。管理者本人が Preview を確認してマージする |
 | `main` の更新 | `PRODUCTION_CD=true` なら暗号化バックアップ、DB 更新、本番公開、タグ作成 |
 
-録音サーバーだけの変更でも両アプリを検証する。push 時のデプロイ対象は `schedule_manager/`、`.github/`、`docs/api/` のいずれかが変わった場合に限る。初回 push と手動実行では差分による制限をかけない。録音連携を有効にする環境には [連携用トークン](../../README.md) も設定する。
+録音サーバーだけの変更でも両アプリを検証する。push 時のデプロイ対象は `schedule_manager/`、`.github/`、`docs/api/` のいずれかが変わった場合に限る。初回 push と手動実行では差分による制限をかけない。録音連携を有効にする環境には [連携用トークン](../../docs/schedule.md) も設定する。
 
 検証では Node.js 22、使い捨ての PostgreSQL 16、空のテスト用スキーマを使う。`npm ci`、Prisma Client 生成、マイグレーション、スキーマ差分、接続先の判定テスト、lint、型チェック、DB 結合テストを含む Vitest、本番ビルドを実行する。PR ではクラウドの秘密情報を渡さない。
 
@@ -19,9 +19,9 @@
 <summary>1. GitHub で CI を確認し、main を保護する</summary>
 <description>
 
-1. [Actions](https://github.com/KRYOGA/multitalker-recorder-annotator/actions) を有効にし、ワークフローを含む `dev` の更新で `recording-check` の成功を確認する。
-2. [Rulesets](https://github.com/KRYOGA/multitalker-recorder-annotator/settings/rules) の「Import a ruleset」から [main.json](../../.github/rulesets/main.json) を読み込み、既存ルールとの重複を確認して有効にする。PR、最新のベースに対する必須チェック、レビュー会話の解決を要求し、直接 push・削除・force push を禁止する。単独開発のため他者の承認人数は0人とする。自動マージは使わない。
-3. 両ブランチの履歴が分岐したら `main` の変更を `dev` に取り込んで再検証する。初回は [dev → main の比較](https://github.com/KRYOGA/multitalker-recorder-annotator/compare/main...dev) から PR を作る。`main` にワークフローが入るまでは、既定ブランチからの手動実行は利用できない場合がある。
+1. 対象リポジトリの Actions を有効にし、ワークフローを含む `dev` の更新で `recording-check` の成功を確認する。
+2. dev から main への PR に限定する運用を選ぶ場合は、リポジトリ変数 `REQUIRE_DEV_PR` を `true` にする。Rulesets の「Import a ruleset」から [main.json](../../.github/rulesets/main.json) を読み込み、既存ルールとの重複を確認して有効にする。PR、最新のベースに対する必須チェック、レビュー会話の解決を要求し、直接 push・削除・force push を禁止する。単独開発のため他者の承認人数は0人とする。自動マージは使わない。
+3. 両ブランチの履歴が分岐したら `main` の変更を `dev` に取り込んで再検証する。初回は dev → main の比較 から PR を作る。`main` にワークフローが入るまでは、既定ブランチからの手動実行は利用できない場合がある。
 
 非公開リポジトリでは契約プランにより [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) と [Environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) の利用範囲が異なる。必要な制御を利用できない場合は CD を無効のままにする。実トピックを含む資料を公開しない。
 
@@ -35,7 +35,7 @@
 - [本番環境の構成案](deployment.md) に沿って別々の Neon エンドポイントを用意する。実データを Preview にコピーしない。Vercel 側の Node.js は 22.x に合わせる。
 - Vercel の Preview と Production それぞれに `DATABASE_URL`（プール接続）、`AUTH_SECRET`、`AUTH_GOOGLE_ID`、`AUTH_GOOGLE_SECRET`、`ADMIN_EMAILS` を登録する。CLI の [vercel pull](https://vercel.com/docs/cli/pull) で取得できる環境単位の値を使う。Preview は固定 URL を用意し、環境ごとに Google のコールバック URI を登録する。
 - 自動 Git デプロイとの二重実行を避ける。初回インポートでの公開を防ぐには Git 未接続の Vercel プロジェクトを先に用意する。[vercel.json](../vercel.json) でも [Git 自動デプロイ](https://vercel.com/docs/project-configuration/git-configuration) を停止する。公開経路は Actions の [ビルドと公開](https://vercel.com/docs/cli/build) に統一する。
-- [GitHub Environments](https://github.com/KRYOGA/multitalker-recorder-annotator/settings/environments) に `preview` と `production` を作り、許可ブランチをそれぞれ `dev` のみ、`main` のみに設定する。各 Environment の Secrets に次の値を登録する。リポジトリ全体で本番の認証情報を共有しない。
+- GitHub Environments に `preview` と `production` を作り、許可ブランチをそれぞれ `dev` のみ、`main` のみに設定する。各 Environment の Secrets に次の値を登録する。リポジトリ全体で本番の認証情報を共有しない。
 
 | Secret | 内容 |
 | --- | --- |
@@ -44,7 +44,7 @@
 | `DIRECT_URL` | 対象 Neon DB の直接接続 URL。標準の `sslmode=require` 付き URL を使用する |
 | `BACKUP_PUBLIC_KEY` | production のみ。暗号化に使える単一の ASCII 形式の GPG 公開鍵。秘密鍵は GitHub に登録しない |
 
-[リポジトリ変数](https://github.com/KRYOGA/multitalker-recorder-annotator/settings/variables/actions) に `PREVIEW_DB_HOST` と `PRODUCTION_DB_HOST` を設定する。いずれも直接接続用のホスト名だけを入力する。例は `ep-preview.example.neon.tech`。同一ホスト、ブランチ違い、接続先の DB 名やプール接続ホストの不一致があれば DB 更新前に停止する。
+リポジトリ変数 に `PREVIEW_DB_HOST` と `PRODUCTION_DB_HOST` を設定する。いずれも直接接続用のホスト名だけを入力する。例は `ep-preview.example.neon.tech`。同一ホスト、ブランチ違い、接続先の DB 名やプール接続ホストの不一致があれば DB 更新前に停止する。
 
 </description>
 </details>

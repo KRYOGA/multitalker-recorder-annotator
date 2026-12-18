@@ -5,11 +5,11 @@ from pathlib import Path
 
 
 def main():
-    root = Path(__file__).resolve().parents[2]
-    recorder = root / "recorder/.env"
+    root = Path(__file__).resolve().parents[1]
+    recorder = root / ".env.schedule.local"
     schedule = root / "schedule_manager/.env.development.local"
     if recorder.exists() or schedule.exists():
-        raise SystemExit("Settings already exist. See README.md to configure manually.")
+        raise SystemExit("Settings already exist. See docs/schedule.md to configure manually.")
     token = "RECORDER_API_TOKEN=" + secrets.token_hex(32) + "\n"
     os.umask(0o077)
     with schedule.open("x") as file:
