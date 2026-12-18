@@ -8,6 +8,31 @@
 
 [運用フローとチーム編成](docs/workflow.md) · [トピック記入表](docs/topics.md) · [本番環境の構成案](docs/deployment.md) · [CI/CD と復旧手順](docs/ci-cd.md)
 
+## ローカルでの起動
+
+[初期設定](../docs/schedule.md)が済んでいる場合は、Docker Desktop を起動し、リポジトリのルートから次の順に実行する。
+
+```sh
+cd schedule_manager
+docker compose up -d --wait
+npm run dev
+```
+
+**`npm run dev` だけでは PostgreSQL は起動しない。** `--wait` で DB が接続を受け付けるまで待ってから Next.js を起動し、[ログイン画面](http://localhost:3000/login)を開く。
+
+<details>
+<summary>Google ログイン後に <code>error=Configuration</code>（HTTP 500）が表示される場合</summary>
+<description>
+
+認証時に DB へ接続できないと、このエラーが出ることがある。別のターミナルで `schedule_manager/` に移動し、`docker compose ps -a` で `db` の状態を確認する。
+
+- 停止している場合は `docker compose up -d --wait` を実行し、ログイン画面からもう一度ログインする。
+- コード更新後は `npx prisma migrate status` で未適用のマイグレーションを確認する。未適用分がある場合は、`.env` の `DATABASE_URL` が対象のローカル DB を指すことを確認し、既存データをバックアップしてから `npm run db:deploy` で適用する。
+- 解消しない場合は、開発サーバーのログで `[auth][error]` と `[auth][cause]` を確認する。ログを共有するときは、認証コードを含むコールバック URL や秘密情報を除く。
+
+</description>
+</details>
+
 ## 今回の録音計画
 
 管理者がプロジェクトの開始日・終了日を指定し、話者と固定チームを手動で登録する。今回は単一プロジェクトを対象とし、プロジェクト間の予定共有や競合調整は扱わない。
