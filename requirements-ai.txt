@@ -2,4 +2,3 @@
 -r requirements.txt
 sounddevice>=0.4      # tools/loopback.py (laptop scenario)
 faster-whisper>=1.0   # tools/ai_transcript.py for the room / laptop scenarios (transcribes the AI track)
-sherpa-onnx>=1.12     # tools/asr_draft.py --engine sherox (the sherox toolkit's Parakeet Japanese; no GPU needed)

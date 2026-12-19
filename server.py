@@ -3,7 +3,7 @@
 Run:  python server.py            (HTTPS on :8443, CA-download helper on :8080)
 iPads open   https://<laptop-ip>:8443/record
 Admin opens  https://<laptop-ip>:8443/control
-Afterwards   https://<laptop-ip>:8443/annotate   (transcribe; also: python -m tools.annotate)
+Afterwards   annotate with github.com/human-ai-lab/multitalker-annotator (its own launcher, not this server)
 """
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ from fastapi.staticfiles import StaticFiles
 import numpy as np
 
 from ai_bridge.bridge import Bridge
-from tools.annotate import make_router as annotate_router
 from tools.common import raw_to_wav
 
 ROOT = Path(__file__).parent
@@ -516,6 +515,16 @@ async def video_chunk(sid: str, did: str, seq: int, request: Request, mime: str 
     return {"ok": True, "stale": r == "stale"}
 
 
+@app.post("/api/mictest")
+async def mictest_log(request: Request):
+    """Lines from static/mictest.html, appended to recordings/mictest.log so a test on an iPad can be read here."""
+    body = (await request.body())[:4000].decode("utf-8", "replace")
+    REC_DIR.mkdir(parents=True, exist_ok=True)
+    with open(REC_DIR / "mictest.log", "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now().isoformat(timespec='seconds')} {request.client.host if request.client else '?'} {body.strip()}\n")
+    return {"ok": True}
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
@@ -529,9 +538,6 @@ def record_page():
 @app.get("/control")
 def control_page():
     return FileResponse(STATIC / "control.html")
-
-
-app.include_router(annotate_router(lambda: REC_DIR))  # /annotate: transcribe finished sessions
 
 
 # ---------------- WebSocket ----------------
@@ -748,7 +754,6 @@ async def main():
     ip = lan_ip()
     print(f"\n  Recorders : https://{ip}:{ARGS.port}/record")
     print(f"  Control   : https://{ip}:{ARGS.port}/control")
-    print(f"  Transcribe: https://{ip}:{ARGS.port}/annotate")
     print(f"  Cert setup: http://{ip}:{ARGS.http_port}/   (first time on each device)\n")
     servers = [
         uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=ARGS.port, ssl_certfile=str(cert),

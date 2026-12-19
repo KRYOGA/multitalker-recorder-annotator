@@ -55,8 +55,94 @@ let emotion = "neutral"; // current emotion; logged with a frame position while 
 // confirms them, so a Wi-Fi drop only delays the upload, as for the audio.
 let camStream = null, camError = "", camLabel = "";
 let vrec = null;              // video of the current recording
-const vqueue = [];            // [{ sid, seq, blob }] oldest first
+let vqueue = [];            // [{ sid, seq, blob }] oldest first
 let vBusy = false;
+// Upload progress of the take(s) still on their way: bytes and chunks put in the queues and confirmed so far,
+// per file kind. Reset once everything is confirmed. `up.samples` gives the speed over the last seconds.
+const upNew = () => ({ a: { tot: 0, done: 0, n: 0, nd: 0 }, v: { tot: 0, done: 0, n: 0, nd: 0 }, samples: [] });
+let up = upNew();
+
+// ---------------- outbox: unsent chunks survive a page reload ----------------
+// Every audio and video chunk is also kept in IndexedDB until the server confirms it. If the page is reloaded
+// (or crashes) the server still holds the session open and tells the new page to "resume": the page then
+// uploads what was left and reports the take as finished. Reloading during a recording still ends that
+// recording (the mic and camera close with the page); what was captured up to then is kept.
+let obDb = null;
+const obOpen = () => obDb || (obDb = new Promise((res) => {
+  try {
+    const r = indexedDB.open("recorder-outbox", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("chunks"); r.result.createObjectStore("meta"); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = r.onblocked = () => res(null);
+  } catch { res(null); }
+}));
+// One transaction; `fn` gets the object store and may return a request whose result is handed back.
+async function ob(store, mode, fn) {
+  try {
+    const db = await obOpen();
+    if (!db) return undefined;
+    return await new Promise((res) => {
+      const tx = db.transaction(store, mode), req = fn(tx.objectStore(store));
+      tx.oncomplete = () => res(req && req.result);
+      tx.onerror = tx.onabort = () => res(undefined);
+    });
+  } catch { return undefined; }
+}
+const obKey = (sid, kind, seq) => `${sid}|${kind}|${String(seq).padStart(9, "0")}`;
+const obRange = (sid) => IDBKeyRange.bound(`${sid}|`, `${sid}|\uffff`);
+const obPut = (c) => ob("chunks", "readwrite", (s) => s.put(c, obKey(c.sid, c.kind, c.seq)));
+const obDel = (sid, kind, seq) => ob("chunks", "readwrite", (s) => s.delete(obKey(sid, kind, seq)));
+const obClear = async (sid) => {
+  await ob("chunks", "readwrite", (s) => s.delete(obRange(sid)));
+  await ob("meta", "readwrite", (s) => s.delete(sid));
+};
+function obSaveMeta() {
+  if (!rec) return;
+  ob("meta", "readwrite", (s) => s.put({
+    sid: rec.sid, did: deviceId, framesSent: rec.framesSent, events: rec.events, emotions: rec.emotions,
+    ai: rec.ai, aiTurns: rec.aiTurns, stopped: rec.stopped,
+    video: vrec && vrec.sid === rec.sid ? videoInfo(vrec) : null, updated: Date.now() }, rec.sid));
+}
+// at page load: forget what is older than 3 days, and never reuse a sequence number that is still stored
+(async () => {
+  const old = (await ob("meta", "readonly", (s) => s.getAll())) || [];
+  for (const m of old) if (Date.now() - (m.updated || 0) > 3 * 864e5) await obClear(m.sid);
+  for (const k of (await ob("chunks", "readonly", (s) => s.getAllKeys())) || []) {
+    const [, kind, seq] = String(k).split("|");
+    if (kind === "a") seqCounter = Math.max(seqCounter, +seq + 1);
+  }
+})();
+
+let recovered = null;   // a take that a page reload cut off: { sid, meta, stop, sent }
+async function recoverSession(m) {
+  const meta = await ob("meta", "readonly", (s) => s.get(m.sid));
+  if (!meta || meta.did !== deviceId) {
+    problem = "This page was reloaded during a session — its recording was lost.";
+    return;
+  }
+  for (const c of (await ob("chunks", "readonly", (s) => s.getAll(obRange(m.sid)))) || []) {
+    if (c.kind === "a") { queue.set(c.seq, { buf: c.buf, sent: false, sid: m.sid }); up.a.tot += c.buf.byteLength; up.a.n++; }
+    else { vqueue.push({ sid: m.sid, seq: c.seq, blob: c.blob, mime: c.mime }); up.v.tot += c.blob.size; up.v.n++; }
+  }
+  vqueue.sort((a, b) => a.seq - b.seq);
+  recovered = { sid: m.sid, meta, stop: m.state === "stopping", sent: false };
+  pump();
+  vpump();
+  checkRecovered();
+}
+
+// The reloaded page reports the cut-off take once the admin has stopped the session and everything is uploaded.
+function checkRecovered() {
+  const r = recovered;
+  if (!r || r.sent || !r.stop || !ws || ws.readyState !== 1) return;
+  if ([...queue.values()].some((q) => q.sid === r.sid) || vqueue.some((q) => q.sid === r.sid)) return;
+  const m = r.meta;
+  ws.send(JSON.stringify({ type: "finished", sid: r.sid, frames: m.framesSent,
+                          events: [...(m.events || []), { type: "page_reloaded", server_ms: clock.serverNow() }],
+                          emotions: m.emotions || [], ...(m.ai ? { ai_turns: m.aiTurns || [] } : {}),
+                          ...(m.video ? { video: m.video } : {}) }));
+  r.sent = true;
+}
 
 // ---------------- networking ----------------
 function connect() {
@@ -68,6 +154,7 @@ function connect() {
     for (let i = 0; i < 5; i++) setTimeout(() => clock.ping(ws), i * 150);
     pump();
     checkFinished();
+    checkRecovered();
   };
   ws.onmessage = (e) => (typeof e.data === "string" ? handle(JSON.parse(e.data)) : onAiAudio(e.data));
   ws.onclose = () => setTimeout(connect, 1000);
@@ -77,17 +164,30 @@ function connect() {
 function handle(m) {
   switch (m.type) {
     case "pong": clock.onPong(m); break;
-    case "ack": queue.delete(m.seq); checkFinished(); break;
-    case "saved": if (rec && rec.sid === m.sid) showReview(m); break;
+    case "ack": {
+      const q = queue.get(m.seq);
+      queue.delete(m.seq);
+      if (q) { obDel(q.sid, "a", m.seq); up.a.done += q.buf.byteLength; up.a.nd++; }
+      checkFinished(); checkRecovered();
+      break;
+    }
+    case "saved":
+      if (rec && rec.sid === m.sid) showReview(m);
+      if (recovered && recovered.sid === m.sid) recovered = null;
+      obClear(m.sid);
+      break;
     case "start": hideReview(); startRec(m.sid, !!m.ai_bridge, !!m.barge_in); break;
     case "ai_clear": if (node) node.port.postMessage({ type: "clear" }); break;
-    case "stop": if (rec && rec.sid === m.sid) stopRec(); break;
+    case "stop":
+      if (rec && rec.sid === m.sid) stopRec();
+      else if (recovered && recovered.sid === m.sid) { recovered.stop = true; checkRecovered(); }
+      break;
     case "resume":
       if (rec && rec.sid === m.sid) {
         if (m.state === "stopping" && !rec.stopped) stopRec();
-      } else {
-        problem = "This page was reloaded during a session — its recording was lost.";
-      }
+      } else if (!recovered || recovered.sid !== m.sid) {
+        recoverSession(m);   // reloaded: upload what was left, then report the take
+      } else if (m.state === "stopping") { recovered.stop = true; checkRecovered(); }
       break;
     case "assign":
       if (rec && !rec.stopped) break;
@@ -139,6 +239,7 @@ function stopRec() {
   rec.stopped = true;
   flush();
   stopVideo();
+  obSaveMeta();
   if (rec.ai) {
     setAiMode(false);
     for (const [turn, start] of rec.aiOpen) closeAiTurn(turn, start, rec.framesSent);
@@ -194,8 +295,8 @@ function startVideo(sid) {
   const v = vrec = { sid, mr: null, type: type || "", seq: 0, bytes: 0, start_frame: null, start_server_ms: null,
                      stopped: false, done: false, events: [], settings: camStream.getVideoTracks()[0].getSettings() };
   try {
-    // the mic track goes in too: its sound carries the sync chirps for tools.align
-    const tracks = [...camStream.getVideoTracks(), ...stream.getAudioTracks()];
+    // the mic track goes in only when "Sound in face video" is on; the WAV always has the audio
+    const tracks = [...camStream.getVideoTracks(), ...($("camSound").checked ? stream.getAudioTracks() : [])];
     v.mr = new MediaRecorder(new MediaStream(tracks), {
       ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 2_500_000, audioBitsPerSecond: 64_000 });
   } catch (e) {
@@ -213,11 +314,14 @@ function startVideo(sid) {
   };
   v.mr.ondataavailable = (e) => {
     if (!e.data || !e.data.size) return;
-    vqueue.push({ sid, seq: v.seq++, blob: e.data, mime: mime() });
+    const seq = v.seq++;
+    up.v.tot += e.data.size; up.v.n++;
+    vqueue.push({ sid, seq, blob: e.data, mime: mime() });
+    obPut({ sid, kind: "v", seq, blob: e.data, mime: mime() });
     v.bytes += e.data.size;
     vpump();
   };
-  v.mr.onstop = () => { v.done = true; checkFinished(); };
+  v.mr.onstop = () => { v.done = true; obSaveMeta(); checkFinished(); };
   v.mr.onerror = (e) => v.events.push({ type: "error", server_ms: clock.serverNow(), message: String((e.error && e.error.message) || e.error || "") });
   v.mr.start(VIDEO_SLICE_MS);
 }
@@ -241,9 +345,19 @@ async function vpump() {
     const r = await fetch(`/video/${encodeURIComponent(q.sid)}/${encodeURIComponent(deviceId)}/${q.seq}?mime=${encodeURIComponent(q.mime)}`,
                           { method: "POST", body: q.blob });
     ok = r.ok;   // also ok when the server no longer wants it (session gone): nothing more to do
+    if (!ok && r.status >= 400 && r.status < 500) {
+      // The server refuses this chunk (e.g. 409: it lost the earlier ones, after a restart), and would refuse a retry too.
+      // Giving up on this take's video lets the audio finish; the video is then marked incomplete.
+      for (const x of vqueue) if (x.sid === q.sid) { obDel(x.sid, "v", x.seq); up.v.tot -= x.blob.size; up.v.n--; }
+      vqueue = vqueue.filter((x) => x.sid !== q.sid);
+      if (vrec && vrec.sid === q.sid) { vrec.events.push({ type: "upload_refused", status: r.status, seq: q.seq, server_ms: clock.serverNow() }); camError = `Video upload refused by the server (${r.status}); the video of this take is incomplete`; renderCam(); }
+      vBusy = false;
+      checkFinished();
+      return vpump();
+    }
   } catch {}
   vBusy = false;
-  if (ok) { vqueue.shift(); checkFinished(); vpump(); }
+  if (ok) { vqueue.shift(); up.v.done += q.blob.size; up.v.nd++; obDel(q.sid, "v", q.seq); checkFinished(); checkRecovered(); vpump(); }
   else setTimeout(vpump, 1000);
 }
 
@@ -542,7 +656,11 @@ function flush() {
   new DataView(msg.buffer).setUint32(0, hb.length, true);
   msg.set(hb, 4);
   msg.set(new Uint8Array(pcm.buffer), 4 + hb.length);
-  queue.set(seqCounter++, { buf: msg.buffer, sent: false });
+  const seq = seqCounter++;
+  queue.set(seq, { buf: msg.buffer, sent: false, sid: rec.sid });
+  up.a.tot += msg.byteLength; up.a.n++;
+  obPut({ sid: rec.sid, kind: "a", seq, buf: msg.buffer });
+  obSaveMeta();
   rec.framesSent += n;
   rec.pend = [];
   rec.pendFrames = 0;
@@ -591,6 +709,19 @@ function onCtxState() {
   }
 }
 
+// The iPad's own inputs, as Safari names them; anything else listed is an external microphone.
+const BUILTIN_MIC = /\b(ipad|iphone|front|back|bottom|top|built-?in|internal)\b/i;
+
+const micGot = () => stream?.getAudioTracks()[0]?.label || "";
+let micWarn = "";
+// Closes the open input and asks for the chosen one again, after a pause so Safari lets go of the first one.
+async function reopenMic() {
+  stream.getTracks().forEach((tr) => { tr.onended = null; tr.stop(); });
+  await new Promise((r) => setTimeout(r, 500));
+  try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
+  stream = await openMic($("label").value === "lav" ? 4 : 1);
+}
+
 async function populateMics() {
   try {
     const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
@@ -599,23 +730,59 @@ async function populateMics() {
     devs.filter((d) => d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications")
       .forEach((d, i) => sel.append(new Option(d.label || `Input ${i + 1}`, d.deviceId)));
     sel.value = [...sel.options].some((o) => o.value === saved) ? saved : "";
-    $("micRow").hidden = sel.options.length <= 2;  // only worth showing when there is a choice
+    // Shown whenever the iPad lists a microphone by name, even a single one: with an external mic plugged in, the
+    // iPad often lists only that one, and the operator wants to see which input is used (and that it is not the built-in).
+    $("micRow").hidden = sel.options.length < 2;
   } catch {}
 }
 
+let micRefused = "";
+// Mic decisions go to recordings/mictest.log on the laptop too, so a wrong input can be debugged without the iPad.
+const mlog = (m) => fetch("/api/mictest", { method: "POST", body: `recorder ${deviceId.slice(0, 6)}: ${m}` }).catch(() => {});
+// Polls Safari's input list until the input with this id is listed again, for up to `ms`. A Lightning/USB microphone
+// drops out of the list for several seconds after an open input is closed (seen on iPadOS 18 and 26 with a Shure MV88).
+async function waitForInput(id, ms) {
+  for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise((r) => setTimeout(r, 500))) {
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      if (devs.some((d) => d.kind === "audioinput" && d.deviceId === id)) return true;
+    } catch {}
+  }
+  return false;
+}
+
 async function openMic(wantCh) {
+  micRefused = "";
   const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
                  channelCount: { ideal: wantCh } };
-  const id = $("mic").value;
+  // On the first open the list is still empty, so use the input remembered from last time, if any: asking for
+  // "default" first and switching afterwards is what makes the external mic vanish from the list.
+  const id = $("mic").value || (store.get("micPick") === "default" ? "" : store.get("mic") || "");
   const gum = (a) => navigator.mediaDevices.getUserMedia({ audio: a });
-  if (!id) return gum(base);
+  mlog(`open: asked for ${id ? "id " + id.slice(0, 8) + " (" + ($("mic").selectedOptions[0]?.text || "remembered") + ")" : "default"}`);
+  if (!id) { const st = await gum(base); mlog(`open: default -> “${st.getAudioTracks()[0]?.label}”`); return st; }
+  const named = $("mic").selectedOptions[0]?.value === id ? $("mic").selectedOptions[0].text : "the chosen microphone";
   try {
-    return await gum({ ...base, deviceId: { exact: id } });
+    const st = await gum({ ...base, deviceId: { exact: id } });
+    mlog(`open: exact id -> “${st.getAudioTracks()[0]?.label}”`);
+    return st;
   } catch (e) {
+    mlog(`open: exact id refused: ${e.name}`);
     if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e;
-    $("mic").value = "";  // saved input is no longer attached
-    return gum(base);
   }
+  // Not listed right now. Give it time to come back, then ask once more.
+  problem = `Waiting for ${named} to show up…`;
+  const back = await waitForInput(id, 15000);
+  if (problem.startsWith("Waiting for")) problem = "";
+  mlog(`open: waited, input ${back ? "is listed again" : "never came back"}`);
+  if (back) {
+    try { const st = await gum({ ...base, deviceId: { exact: id } }); mlog(`open: retry -> “${st.getAudioTracks()[0]?.label}”`); return st; }
+    catch (e) { if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e; micRefused = e.name; }
+  } else micRefused = "not listed";
+  // Still refused: record from the default input, but keep the choice shown so the warning says what is happening.
+  const st = await gum(base);
+  mlog(`open: fell back to default -> “${st.getAudioTracks()[0]?.label}”`);
+  return st;
 }
 
 // Builds ctx -> worklet -> (muted) destination for the open stream. Tries the microphone's own
@@ -672,6 +839,16 @@ async function arm() {
   try {
     stream = await openMic($("label").value === "lav" ? 4 : 1);
     await populateMics();  // labels are only available after permission
+    // iPadOS keeps using the built-in microphone for "Default" even with an external one plugged in. Unless the
+    // operator chose "Default microphone" on purpose, switch to the external input as soon as the names are known.
+    const ext = store.get("micPick") === "default" || $("mic").value ? null
+      : [...$("mic").options].find((o) => o.value && !BUILTIN_MIC.test(o.text));
+    if (ext) {
+      $("mic").value = ext.value;
+      await reopenMic();
+    }
+    // Did the iPad really give us the input that was asked for? (WebKit can keep the first capture source.)
+    if ($("mic").value && micGot() !== $("mic").selectedOptions[0]?.text) await reopenMic();
     store.set("mic", $("mic").value);
     step = "audio engine";
     const track = stream.getAudioTracks()[0];
@@ -685,7 +862,16 @@ async function arm() {
     sampleRate = ctx.sampleRate;
     channels = micCh = trackCh;
     micLabel = track.label || "";
+    micWarn = micRefused && $("mic").value
+      ? `Safari refused to open “${$("mic").selectedOptions[0]?.text}” (${micRefused}). Recording from “${micLabel}” instead.`
+      : $("mic").value && micLabel && micLabel !== $("mic").selectedOptions[0]?.text
+      ? `Asked for “${$("mic").selectedOptions[0].text}” but the iPad is recording “${micLabel}”.`
+      // Safari's label is not proof: on iPadOS 18 and 26 an external Lightning mic (Shure MV88) was reported as the
+      // input while the sound still came from the built-in mic (same noise floor and spectrum as with it unplugged).
+      : micLabel && !BUILTIN_MIC.test(micLabel)
+      ? `Safari says “${micLabel}”, but some iPads still record from the built-in mic. Tap the external mic and watch the level to check.` : "";
     armed = true;
+    mlog(`armed: recording from “${micLabel}”, select “${$("mic").selectedOptions[0]?.text}”, ${trackCh} ch, ${sampleRate} Hz${micWarn ? ", WARNING: " + micWarn : ""}`);
     await keepAwake();
     if ($("camOn").checked) await openCamera();   // a camera problem is shown on its own; the mic stays armed
   } catch (err) {
@@ -709,7 +895,7 @@ async function releaseMic() {
     if (ctx) await ctx.close();
     if (wakeLock) { await wakeLock.release(); wakeLock = null; }
   } catch {}
-  stream = ctx = node = outGain = null; sampleRate = 0; channels = micCh = 0; micLabel = ""; interruptedAt = null;
+  stream = ctx = node = outGain = null; sampleRate = 0; channels = micCh = 0; micLabel = micWarn = ""; interruptedAt = null;
   if (/^(Audio|Microphone)/.test(problem)) problem = "";
   try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch {}
 }
@@ -741,11 +927,13 @@ async function rearm() {
   await releaseMic();
   await arm();
 }
-$("mic").onchange = () => { store.set("mic", $("mic").value); if (armed && !(rec && !rec.stopped)) rearm(); };
+$("mic").onchange = () => { store.set("mic", $("mic").value); store.set("micPick", $("mic").value ? "" : "default"); if (armed && !(rec && !rec.stopped)) rearm(); };
 $("label").oninput = () => { const v = cleanLabel($("label").value); if (v !== $("label").value) $("label").value = v; renderChips(); };
 $("label").onchange = () => { $("label").value = cleanLabel($("label").value) || "spk1"; store.set("label", $("label").value); renderChips(); };
 $("speaker").onchange = () => { store.set("speaker", $("speaker").value); };
 $("camOn").checked = store.get("camOn") === "1";
+$("camSound").checked = store.get("camSound") === "1";
+$("camSound").onchange = () => store.set("camSound", $("camSound").checked ? "1" : "");
 $("camOn").onchange = () => {
   store.set("camOn", $("camOn").checked ? "1" : "");
   if (!armed) return;              // the camera opens when the mic is armed
@@ -755,8 +943,45 @@ $("camOn").onchange = () => {
 // ---------------- UI + status ----------------
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
+const MB = (b) => (b / 1e6).toFixed(b < 1e7 ? 2 : 1);
+const fmtEta = (s) => (s < 60 ? `${Math.ceil(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(Math.ceil(s % 60)).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} min`);
+
+// Progress of the upload: percent, speed over the last ~12 s, and the time left at that speed.
+function uploadStats() {
+  const tot = up.a.tot + up.v.tot, done = up.a.done + up.v.done, left = tot - done;
+  const now = performance.now();
+  up.samples.push({ t: now, d: done });
+  while (up.samples.length > 2 && now - up.samples[0].t > 12000) up.samples.shift();
+  const s0 = up.samples[0], span = (now - s0.t) / 1000;
+  const speed = span >= 2 ? Math.max(0, (done - s0.d) / span) : null;   // bytes per second
+  return { tot, done, left, pct: tot ? Math.floor((100 * done) / tot) : 100, speed, eta: speed > 1000 && left > 0 ? left / speed : null };
+}
+const upShort = (u) => `${u.pct}%${u.eta != null ? ` · about ${fmtEta(u.eta)} left` : u.left > 0 ? " · …" : ""}`;
+
+function renderUpload(u, recording) {
+  const pending = u.left > 0 || (vrec && !vrec.done) || (rec && rec.stopped && !rec.finishedSent);
+  $("upCard").hidden = !(u.tot > 0 && (pending || recording));
+  if ($("upCard").hidden) return;
+  const name = $("label").value || "device";
+  const row = (id, file, k, active, waiting) => {
+    const r = $(id), c = up[k];
+    r.querySelector(".up-name").textContent = file;
+    r.querySelector(".up-st").textContent = `${MB(c.done)} / ${MB(c.tot)} MB · chunk ${Math.min(c.nd + (c.nd < c.n ? 1 : 0), c.n)} of ${c.n}${waiting ? " · waiting to retry" : ""}`;
+    r.querySelector(".meter > div").style.width = `${c.tot ? (100 * c.done) / c.tot : 100}%`;
+    r.classList.toggle("live", active);
+    r.hidden = c.tot === 0;
+  };
+  row("upA", `${name}.wav  audio`, "a", queue.size > 0, false);
+  row("upV", `${name}.mp4  video`, "v", vBusy, vqueue.length > 0 && !vBusy);
+  const sp = u.speed != null ? `${(u.speed / 1e6).toFixed(2)} MB/s (${((u.speed * 8) / 1e6).toFixed(1)} Mbit/s)` : "measuring…";
+  $("upSum").textContent = `${u.pct}% · ${MB(u.done)} / ${MB(u.tot)} MB · ${sp}${u.eta != null ? ` · about ${fmtEta(u.eta)} left` : ""}`;
+}
+
 setInterval(() => {
   const recording = !!rec && !rec.stopped;
+  if (!recording && !queue.size && !vqueue.length && !(vrec && !vrec.done)) up = upNew();   // all confirmed: start counting afresh
+  const u = uploadStats();
+  renderUpload(u, recording);
   const backlogS = [...queue.values()].reduce((a, q) => a + q.buf.byteLength, 0) / (4 * (rec ? rec.ch : Math.max(1, channels)) * (sampleRate || 48000));
   const vMB = vqueue.reduce((a, q) => a + q.blob.size, 0) / 1e6;
   const vLeft = vMB >= 0.1 ? ` · video ${vMB.toFixed(1)} MB` : "";
@@ -768,8 +993,9 @@ setInterval(() => {
     status = `● REC ${fmt((performance.now() - rec.startedPerf) / 1000)}`; scls = "rec";
     if (rec.ai) status += rec.aiActive ? " · AI speaking" : " · AI listening";
   }
-  else if (rec && !rec.finishedSent) status = `Uploading… ${backlogS.toFixed(0)} s left${vLeft}`;
+  else if (rec && !rec.finishedSent) status = u.left <= 0 ? "Finishing…" : `Uploading ${upShort(u)}`;
   else if (rec) { status = "Saved ✓"; scls = "ok"; }
+  if (recovered && !recovered.sent) { status = `Page reloaded: sending the saved part of the take…${vLeft}`; scls = "ok"; }
   if (problem) { status = `⚠ ${problem}`; scls = "bad"; }
   $("status").textContent = status;
   $("status").className = scls;
@@ -780,12 +1006,18 @@ setInterval(() => {
   $("plvl").classList.toggle("hot", pdb > -1);
   const uploading = !recording && rec && !rec.finishedSent;
   const [ccls, ctxt] = problem ? ["bad", "⚠ Tell staff"] : !armed ? ["warn", "Mic off"]
-    : uploading ? ["up", `Uploading ${backlogS.toFixed(0)}s`] : !recording && rec ? ["saved", "✓ Saved"] : [null, ""];
+    : uploading ? ["up", u.left <= 0 ? "Finishing…" : `Uploading ${upShort(u)}`] : !recording && rec ? ["saved", "✓ Saved"] : [null, ""];
   $("pchip").className = ccls ? `show ${ccls}` : "";
   $("pchip").textContent = ctxt;
+  // the same on the front page
+  $("ttime").textContent = $("ptime").textContent;
+  $("tlvl").style.width = $("plvl").style.width;
+  $("tlvl").classList.toggle("hot", pdb > -1);
+  $("tchip").className = $("pchip").className;
+  $("tchip").textContent = ctxt;
   $("phint").style.visibility = recording || uploading ? "hidden" : "visible";
   document.body.classList.toggle("recording", recording);
-  $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = recording;
+  $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = $("camSound").disabled = recording;
   $("arm").disabled = recording || arming;
   $("arm").textContent = armed ? "Disarm" : arming ? "Arming…" : "Arm microphone";
   $("arm").className = armed ? "big ghost" : "big";
@@ -797,12 +1029,14 @@ setInterval(() => {
     quiet = recentDb.length === QUIET_WINDOW && Math.max(...recentDb) < QUIET_DB;
   } else { recentDb.length = 0; quiet = false; }
   $("quietWarn").style.display = quiet ? "" : "none";
+  $("micWarn").textContent = armed ? micWarn : "";
+  $("micWarn").style.display = armed && micWarn ? "" : "none";
 
   $("lvl").style.width = `${Math.max(0, Math.min(100, (db + 60) * (100 / 60)))}%`;
   $("lvl").classList.toggle("hot", pdb > -1);
   $("db").textContent = armed ? `${db.toFixed(0)} dB` : "–";
   $("info").textContent = [
-    armed ? `${(sampleRate / 1000).toFixed(1)} kHz · ${channels} ch` : "mic off",
+    armed ? `${micLabel || "mic"} · ${(sampleRate / 1000).toFixed(1)} kHz · ${channels} ch` : "mic off",
     ws && ws.readyState === 1 ? "online" : "OFFLINE",
     clock.rtt != null ? `${clock.rtt.toFixed(0)} ms` : "connecting…",
     iosVersion,
@@ -817,6 +1051,7 @@ setInterval(() => {
       ai_speaking: !!(rec && rec.ai && !rec.stopped && rec.aiActive),
       rot_on: rotOn && rotSpeaker(), rot_ok: rs.ok, rot_deg: rs.phase === "track" ? Math.round(rs.delta) : null, backlog_s: backlogS, quiet, emotion, recording, sid: rec ? rec.sid : null, problem,
       video_backlog_mb: vMB, cam_error: camError,
+      up_pct: u.tot ? u.pct : null, up_left_mb: u.left / 1e6, up_mbs: u.speed != null ? u.speed / 1e6 : null, up_eta_s: u.eta,
     }));
   }
   level = { rms: 0, peak: 0 };

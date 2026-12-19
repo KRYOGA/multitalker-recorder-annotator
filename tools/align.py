@@ -262,7 +262,7 @@ def main() -> None:
                      "drift_ppm": (rate_i / d["sr"] - 1) * 1e6,
                      "out_len": out0 + d["frames"] / rate_i * sr_out}
 
-    # A skipped device must not keep an aligned WAV from an earlier run: annotate / asr_draft would take it for current audio.
+    # A skipped device must not keep an aligned WAV from an earlier run: the annotator would take it for current audio.
     out_dir = sdir / "aligned"
     for key in devs:
         if key not in plan:

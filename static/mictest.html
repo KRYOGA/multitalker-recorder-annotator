@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Microphone test</title>
+<style>
+  body { font: 16px/1.4 -apple-system, system-ui, sans-serif; margin: 0; padding: 16px; max-width: 640px; }
+  button { font: inherit; padding: 10px 14px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; margin: 4px 4px 4px 0; }
+  button:disabled { opacity: .5; }
+  .card { border: 1px solid #ccc; border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+  .bar { height: 14px; background: #e5e7eb; border-radius: 7px; overflow: hidden; margin: 6px 0; }
+  .bar div { height: 100%; width: 0; background: #22c55e; }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; white-space: pre-wrap; }
+  small { color: #555; }
+</style></head><body>
+<h2>Microphone test</h2>
+<p>Plug the microphone in first. Press <b>List inputs</b>, then <b>Test</b> on each row and tap the microphone you want to check
+(and, separately, the iPad's own) for the 5 seconds the bar is running. The peak shows which input really heard it.</p>
+<button id="list">List inputs</button>
+<div id="out"></div>
+<div class="card mono" id="log"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+// every line is also sent to the laptop (recordings/mictest.log), so the result can be read there
+const log = (s) => {
+  $("log").textContent += s + "\n";
+  fetch("/api/mictest", { method: "POST", body: s }).catch(() => {});
+};
+try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
+log(navigator.userAgent);
+
+async function inputs() {
+  const probe = await navigator.mediaDevices.getUserMedia({ audio: true });   // labels need a permission
+  probe.getTracks().forEach((t) => t.stop());
+  return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+}
+
+async function run(dev, mode, card) {
+  const bar = card.querySelector(".bar div"), res = card.querySelector(".res");
+  const audio = { echoCancellation: mode === "voice", noiseSuppression: mode === "voice", autoGainControl: mode === "voice" };
+  if (dev.deviceId) audio.deviceId = { exact: dev.deviceId };
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio }); }
+  catch (e) { res.textContent = `failed: ${e.name} ${e.message}`; log(`asked “${dev.label || "default"}” [${mode}] -> FAILED ${e.name} ${e.message}${e.constraint ? " constraint=" + e.constraint : ""}`); return; }
+  const tr = stream.getAudioTracks()[0], st = tr.getSettings();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  await ctx.resume();
+  const an = ctx.createAnalyser(); an.fftSize = 1024;
+  ctx.createMediaStreamSource(stream).connect(an);
+  const buf = new Float32Array(an.fftSize);
+  let peak = 0; const t0 = performance.now();
+  await new Promise((done) => {
+    const tick = () => {
+      an.getFloatTimeDomainData(buf);
+      let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v));
+      peak = Math.max(peak, m);
+      bar.style.width = `${Math.min(100, Math.max(0, (20 * Math.log10(m || 1e-5) + 60) * 100 / 60))}%`;
+      if (performance.now() - t0 < 5000) requestAnimationFrame(tick); else done();
+    };
+    tick();
+  });
+  stream.getTracks().forEach((t) => t.stop());
+  await ctx.close();
+  const db = 20 * Math.log10(peak || 1e-5);
+  res.textContent = `${mode}: peak ${db.toFixed(0)} dB · iPad gave “${tr.label}” (id ${String(st.deviceId || "").slice(0, 8)}, ${st.sampleRate} Hz)`;
+  log(`asked “${dev.label || "default"}” [${mode}] -> got “${tr.label}”, peak ${db.toFixed(0)} dB`);
+}
+
+
+// Opens the input in several different ways, without recording, and logs which ones work and what each returned.
+async function probe(dev, card) {
+  const res = card.querySelector(".res");
+  const fresh = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+  const id = dev.deviceId;
+  const ways = [
+    ["exact id only", () => ({ deviceId: { exact: id } })],
+    ["ideal id only", () => ({ deviceId: { ideal: id } })],
+    ["plain string id", () => ({ deviceId: id })],
+    ["exact id + processing off", () => ({ deviceId: { exact: id }, echoCancellation: false, noiseSuppression: false, autoGainControl: false })],
+    ["exact groupId", async () => { const d = (await fresh()).find((x) => x.deviceId === id); return { groupId: { exact: d ? d.groupId : "none" } }; }],
+    ["exact id after fresh enumerate", async () => { const d = (await fresh()).find((x) => x.label === dev.label); return { deviceId: { exact: d ? d.deviceId : "none" } }; }],
+  ];
+  const sessions = ["play-and-record", "auto", "transient-solo-ambient"];
+  const out = [];
+  for (const sess of sessions) {
+    try { if (navigator.audioSession) navigator.audioSession.type = sess; } catch (e) { log(`audioSession ${sess}: ${e.name}`); }
+    for (const [name, make] of ways) {
+      let line;
+      try {
+        const st = await navigator.mediaDevices.getUserMedia({ audio: await make() });
+        const t = st.getAudioTracks()[0];
+        line = `session=${sess} | ${name}: OK -> “${t.label}”`;
+        st.getTracks().forEach((x) => x.stop());
+      } catch (e) { line = `session=${sess} | ${name}: ${e.name}${e.constraint ? " (" + e.constraint + ")" : ""}`; }
+      out.push(line);
+      log(`probe “${dev.label || "default"}” ${line}`);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch {}
+  res.textContent = out.join("\n");
+}
+
+
+// Opens this input 6 times in a row (everything closed for 2 s between opens, as the recorder would after a reload),
+// listens 3 s each time and logs label + peak. Tap/knock ONLY the microphone named on the card the whole time.
+async function knock(dev, card) {
+  const res = card.querySelector(".res"), bar = card.querySelector(".bar div");
+  const lines = [];
+  for (let i = 1; i <= 6; i++) {
+    let line;
+    try {
+      const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+      if (dev.deviceId) audio.deviceId = { exact: dev.deviceId };
+      let st;
+      try { st = await navigator.mediaDevices.getUserMedia({ audio }); }
+      catch (e1) {
+        // Refused: what does Safari list right now, and does a fresh id (or a short wait) work?
+        const now = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+        log(`  #${i} ${e1.name}; Safari now lists: ${now.map((d) => `${d.label} id=${d.deviceId.slice(0, 8)}`).join(" | ") || "nothing"}`);
+        const f = now.find((d) => d.label === dev.label);
+        if (!f) throw e1;
+        await new Promise((r) => setTimeout(r, 1500));
+        audio.deviceId = { exact: f.deviceId };
+        st = await navigator.mediaDevices.getUserMedia({ audio });
+        log(`  #${i} retry with fresh id after 1.5 s: OK`);
+      }
+      const t = st.getAudioTracks()[0];
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+      const an = ctx.createAnalyser(); an.fftSize = 1024;
+      ctx.createMediaStreamSource(st).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let peak = 0; const t0 = performance.now();
+      await new Promise((done) => { const tick = () => {
+        an.getFloatTimeDomainData(buf);
+        let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v));
+        peak = Math.max(peak, m);
+        bar.style.width = `${Math.min(100, Math.max(0, (20 * Math.log10(m || 1e-5) + 60) * 100 / 60))}%`;
+        if (performance.now() - t0 < 3000) requestAnimationFrame(tick); else done(); }; tick(); });
+      st.getTracks().forEach((x) => x.stop());
+      await ctx.close();
+      line = `#${i} label “${t.label}” peak ${(20 * Math.log10(peak || 1e-5)).toFixed(0)} dB`;
+    } catch (e) { line = `#${i} FAILED ${e.name} ${e.message}`; }
+    lines.push(line);
+    log(`knock “${dev.label || "default"}” ${line}`);
+    res.textContent = lines.join("\n");
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+$("list").onclick = async () => {
+  $("out").textContent = "";
+  let devs;
+  try { devs = await inputs(); } catch (e) { return log(`permission failed: ${e.name} ${e.message}`); }
+  log(`inputs: ${devs.map((d) => d.label || "(no name)").join(" | ")}`);
+  devs.forEach((d) => log(`  “${d.label}” id=${d.deviceId.slice(0, 10)}… group=${String(d.groupId).slice(0, 10)}…`));
+  for (const d of [{ deviceId: "", label: "Default (no choice)" }, ...devs.filter((d) => d.deviceId !== "default" && d.deviceId !== "communications")]) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<b></b><br><button data-m="raw">Test (as the recorder)</button><button data-m="voice">Test (voice processing)</button><button data-m="probe">Try every way to open it</button><button data-m="knock">Knock test: this input ×6</button>
+      <div class="bar"><div></div></div><small class="res"></small>`;
+    card.querySelector("b").textContent = d.label || "(no name)";
+    card.querySelectorAll("button").forEach((b) => b.onclick = async () => {
+      document.querySelectorAll("button").forEach((x) => x.disabled = true);
+      await (b.dataset.m === "probe" ? probe(d, card) : b.dataset.m === "knock" ? knock(d, card) : run(d, b.dataset.m, card));
+      document.querySelectorAll("button").forEach((x) => x.disabled = false);
+    });
+    $("out").append(card);
+  }
+};
+</script></body></html>
