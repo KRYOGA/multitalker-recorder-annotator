@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { coverage, day, options, propose, type Context } from "../plan";
+import {
+  coverage,
+  day,
+  nextSessionNumbers,
+  options,
+  propose,
+  type Context,
+} from "../plan";
 import { jstDateTimeToUtc } from "../jst";
 const t = +jstDateTimeToUtc("2026-12-20", "10:00");
 const m = 60000;
@@ -126,4 +133,16 @@ it("fits the 84-session project into fourteen six-session days without double bo
   expect(
     result.every((r, i) => !i || result[i - 1].end + 5 * m <= r.start),
   ).toBe(true);
+});
+it("keeps session numbers stable when a draft is deleted", () => {
+  // #3 was deleted: the others keep their numbers and the gap is reused.
+  const used = [1, 2, 4, 5, 6, 7];
+  expect(nextSessionNumbers(used, 1)).toEqual([3]);
+  expect(nextSessionNumbers(used, 3)).toEqual([3, 8, 9]);
+  expect(nextSessionNumbers([], 2)).toEqual([1, 2]);
+  expect(nextSessionNumbers([null, 1], 1)).toEqual([2]);
+  // A team never goes past 12 sessions.
+  const eleven = Array.from({ length: 11 }, (_, i) => i + 1);
+  expect(nextSessionNumbers(eleven, 1)).toEqual([12]);
+  expect(nextSessionNumbers(eleven, 2)).toBeNull();
 });

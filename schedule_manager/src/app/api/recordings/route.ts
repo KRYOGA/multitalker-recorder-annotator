@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAdmin, requireApiAuth } from "@/lib/auth-helpers";
 import { jstDateStartToUtc } from "@/lib/jst";
+import { nextSessionNumbers } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { getAllRecordingsSummary } from "@/lib/recording-service";
 import { recordingPayloadSchema } from "@/lib/validation";
@@ -78,12 +79,19 @@ export async function POST(request: NextRequest) {
       members.some((m) => !data.participantIds.includes(m.userId))
     )
       return [];
-    const prior = await tx.recording.count({ where: { teamId } });
-    if (prior + count > 12 || (await tx.recording.count()) + count > 84)
-      return [];
+    const used = await tx.recording.findMany({
+      where: { teamId },
+      select: { sessionNumber: true },
+    });
+    const numbers = nextSessionNumbers(
+      used.map((r) => r.sessionNumber),
+      count,
+    );
+    if (!numbers || (await tx.recording.count()) + count > 84) return [];
     const createdIds: string[] = [];
-    for (let i = 1; i <= count; i++) {
-      const recTitle = count === 1 ? data.title : `${data.title} #${prior + i}`;
+    for (const sessionNumber of numbers) {
+      const recTitle =
+        count === 1 ? data.title : `${data.title} #${sessionNumber}`;
       const rec = await tx.recording.create({
         data: {
           title: recTitle,
@@ -95,6 +103,7 @@ export async function POST(request: NextRequest) {
           searchStartDate,
           searchEndDate,
           teamId,
+          sessionNumber,
           createdById: authResult.user.id,
         },
       });
