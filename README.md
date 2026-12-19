@@ -1,9 +1,9 @@
 # multitalker-recorder-annotator
 
 A self-hosted web app that records several iPads at the same time and keeps them in sync. Each iPad opens a
-web page and records raw audio; one admin phone or laptop starts and stops everything. Everything stays on
-your own machine. It is intended to work with data in [human-ai-lab/HAI001-dataset](https://github.com/human-ai-lab/HAI001-dataset), 
-but can be used for any multi-speaker recording.  
+web page and records raw audio; one admin phone or laptop starts and stops everything. Audio and video stay on
+your own machine. It is intended to work with data in [human-ai-lab/HAI001-dataset](https://github.com/human-ai-lab/HAI001-dataset),
+but can be used for any multi-speaker recording.
 
 - **Record**: raw 24-bit audio per iPad (echo cancellation, noise suppression and auto-gain are off),
   uploaded live to your laptop, with a local retry if Wi-Fi drops.
@@ -37,6 +37,10 @@ the AI agent's track, and every other name is a speaker iPad.
 - iPads running iPadOS 14.5 or newer (Safari needs AudioWorklet).
 
 ## Setup (laptop)
+
+Run these commands from the repository root. The [schedule manager](schedule_manager/README.md)
+and [recording integration](docs/schedule.md) are optional. Manual recording works without Node.js,
+PostgreSQL, or a scheduler account.
 
 ```bash
 brew install mkcert

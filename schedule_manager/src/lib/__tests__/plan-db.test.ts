@@ -1,0 +1,159 @@
+import { it, expect, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { prisma } from "../prisma";
+import { POST as create } from "@/app/api/recordings/route";
+import {
+  POST as book,
+  DELETE as cancel,
+} from "@/app/api/recordings/[id]/booking/route";
+import { GET as listSessions } from "@/app/api/recorder/sessions/route";
+import { POST as submitResult } from "@/app/api/recorder/sessions/[id]/result/route";
+import { POST as manage } from "@/app/api/admin/plan/route";
+import { getRecordingDetailWithCandidates } from "../recording-service";
+import { jstDateTimeToUtc } from "../jst";
+
+vi.mock("@/lib/auth-helpers", () => ({
+  requireApiAdmin: async () => ({ user: { id: "X", role: "ADMIN" } }),
+}));
+function body(payload: object) {
+  return new NextRequest("http://localhost/api", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+// Run only in a freshly migrated, disposable localhost schema.
+const db = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/db");
+it.skipIf(
+  db.hostname !== "localhost" ||
+    !/^recording_test_[0-9]+$/.test(db.searchParams.get("schema") ?? ""),
+)(
+  "books, retries and completes a session without exposing its topic",
+  async () => {
+    expect(await prisma.user.count()).toBe(0);
+    const speakers = ["A", "B", "C", "D"];
+    const start = jstDateTimeToUtc("2099-01-10", "10:00");
+    const at = (minutes: number) =>
+      new Date(+start + minutes * 60000).toISOString();
+    for (const id of [...speakers, "X"]) {
+      await prisma.user.create({
+        data: {
+          id,
+          email: id + "@example.test",
+          role: id === "X" ? "ADMIN" : "PARTICIPANT",
+          availabilities: { create: { startAt: start, endAt: at(180) } },
+        },
+      });
+    }
+    await prisma.team.create({
+      data: {
+        id: "team",
+        name: "Team",
+        members: { create: speakers.map((userId) => ({ userId })) },
+      },
+    });
+    expect(
+      (
+        await manage(
+          body({
+            action: "project",
+            name: "Project",
+            start: "2099-01-10",
+            end: "2099-01-10",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    const response = await create(
+      body({
+        title: "Session",
+        teamId: "team",
+        participantIds: speakers,
+        durationMinutes: 20,
+        beforeBufferMinutes: 0,
+        afterBufferMinutes: 0,
+        sessionCount: 2,
+      }),
+    );
+    expect(response.status).toBe(201);
+    const { ids } = await response.json();
+    const id = ids[0],
+      ctx = { params: Promise.resolve({ id }) };
+    expect(
+      (
+        await manage(
+          body({
+            action: "topic",
+            id,
+            title: "Private topic",
+            description: "for admins",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      JSON.stringify(await getRecordingDetailWithCandidates(id)),
+    ).not.toContain("Private topic");
+    expect((await book(body({ startAt: at(0) }), ctx)).status).toBe(200);
+    expect(
+      (
+        await book(body({ startAt: at(20) }), {
+          params: Promise.resolve({ id: ids[1] }),
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (await book(body({ startAt: at(30), proposalOnly: true }), ctx)).status,
+    ).toBe(409);
+    const key = "x".repeat(32);
+    vi.stubEnv("RECORDER_API_TOKEN", key);
+    const headers = { Authorization: "Bearer " + key };
+    const list = async () => {
+      const res = await listSessions(new Request("http://localhost/?date=2099-01-10", { headers }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(JSON.stringify(json)).not.toContain("Private topic");
+      return json.sessions;
+    };
+    const send = (payload: object) => submitResult(new Request("http://localhost/", {
+      method: "POST", headers, body: JSON.stringify(payload),
+    }), ctx);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const [first] = await list();
+      expect(first.participants).toEqual(speakers);
+      expect(first.sessionNumber).toBe(1);
+      const retry = { recordingId: "take1", status: "retry", durationSeconds: 42,
+        startTime: first.startTime, version: first.version };
+      expect((await send(retry)).status).toBe(425);
+      clock.mockReturnValue(+start + 20 * 60000);
+      expect((await send(retry)).status).toBe(200);
+      expect((await send(retry)).status).toBe(200);
+      expect(await list()).toEqual([]);
+      expect((await book(body({ startAt: at(25) }), ctx)).status).toBe(409);
+      expect(
+        (await book(body({ startAt: at(25), directlyConfirmed: true }), ctx))
+          .status,
+      ).toBe(200);
+      clock.mockReturnValue(+start + 45 * 60000);
+      const [second] = await list();
+      const done = { ...retry, recordingId: "take2", status: "completed",
+        startTime: second.startTime, durationSeconds: 1200 };
+      expect((await send(done)).status).toBe(409);
+      done.version = second.version;
+      const saved = await send(done);
+      expect(saved.status).toBe(200);
+      expect(await (await send(done)).json()).toEqual(await saved.json());
+      expect((await send({ ...done, status: "retry" })).status).toBe(409);
+      expect(await list()).toEqual([]);
+      expect((await cancel(body({}), ctx)).status).toBe(409);
+      expect(await prisma.attempt.count()).toBe(2);
+      expect(
+        (await getRecordingDetailWithCandidates(id))?.recording.completed,
+      ).toBe(true);
+    } finally {
+      clock.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  },
+);

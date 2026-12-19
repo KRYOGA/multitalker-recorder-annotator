@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { jstDateTimeToUtc } from "../jst";
+import {
+  availabilityPayloadSchema,
+  recordingPayloadSchema,
+  teamPayloadSchema,
+} from "../validation";
+
+describe("availabilityPayloadSchema", () => {
+  it("rejects 10 minutes and accepts 20", () => {
+    const start = jstDateTimeToUtc("2026-12-15", "10:00").toISOString();
+    const end10 = jstDateTimeToUtc("2026-12-15", "10:10").toISOString();
+    const end20 = jstDateTimeToUtc("2026-12-15", "10:20").toISOString();
+
+    const r10 = availabilityPayloadSchema.safeParse({
+      startAt: start,
+      endAt: end10,
+    });
+    const r20 = availabilityPayloadSchema.safeParse({
+      startAt: start,
+      endAt: end20,
+    });
+
+    expect(r10.success).toBe(false);
+    expect(r20.success).toBe(true);
+    if (!r10.success) {
+      expect(r10.error.issues[0]?.message).toBe(
+        "参加可能日時は20分以上で登録してください。",
+      );
+    }
+  });
+
+  it("accepts 30-minute and 90-minute spans on 10-minute ticks", () => {
+    const start = jstDateTimeToUtc("2026-12-15", "10:00").toISOString();
+    const end30 = jstDateTimeToUtc("2026-12-15", "10:30").toISOString();
+    const end90 = jstDateTimeToUtc("2026-12-15", "11:30").toISOString();
+
+    expect(
+      availabilityPayloadSchema.safeParse({ startAt: start, endAt: end30 })
+        .success,
+    ).toBe(true);
+    expect(
+      availabilityPayloadSchema.safeParse({ startAt: start, endAt: end90 })
+        .success,
+    ).toBe(true);
+  });
+
+  it("still enforces 10-minute ticks", () => {
+    const start = jstDateTimeToUtc("2026-12-15", "10:05").toISOString();
+    const end = jstDateTimeToUtc("2026-12-15", "10:35").toISOString();
+
+    expect(
+      availabilityPayloadSchema.safeParse({ startAt: start, endAt: end })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("recordingPayloadSchema", () => {
+  it("requires a four-person team and a 20 minute session", () => {
+    const res = recordingPayloadSchema.safeParse({
+      title: "Session 1",
+      teamId: "team-1",
+      participantIds: ["u1", "u2", "u3", "u4"],
+      durationMinutes: 20,
+      beforeBufferMinutes: 0,
+      afterBufferMinutes: 0,
+    });
+    expect(res.success).toBe(true);
+  });
+
+  it("rejects non-5-minute multiples for durationMinutes", () => {
+    const res = recordingPayloadSchema.safeParse({
+      title: "Session 1",
+      teamId: "team-1",
+      participantIds: ["u1", "u2", "u3", "u4"],
+      durationMinutes: 12,
+      beforeBufferMinutes: 0,
+      afterBufferMinutes: 0,
+    });
+    expect(res.success).toBe(false);
+  });
+
+  it("supports teamId and sessionCount within 1..12", () => {
+    const ok = recordingPayloadSchema.safeParse({
+      title: "Team A",
+      participantIds: ["u1", "u2", "u3", "u4"],
+      durationMinutes: 20,
+      beforeBufferMinutes: 0,
+      afterBufferMinutes: 0,
+      teamId: "team-1",
+      sessionCount: 4,
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.teamId).toBe("team-1");
+      expect(ok.data.sessionCount).toBe(4);
+    }
+
+    const tooMany = recordingPayloadSchema.safeParse({
+      title: "Team A",
+      teamId: "team-1",
+      participantIds: ["u1", "u2", "u3", "u4"],
+      durationMinutes: 20,
+      beforeBufferMinutes: 0,
+      afterBufferMinutes: 0,
+      sessionCount: 25,
+    });
+    expect(tooMany.success).toBe(false);
+  });
+});
+
+describe("teamPayloadSchema", () => {
+  it("normalizes invited emails and validates team payload", () => {
+    const res = teamPayloadSchema.safeParse({
+      name: "Team A",
+      color: "emerald",
+      memberIds: ["u1", "u1"],
+      inviteMembers: [{ email: "  Alice.Test@Gmail.com ", name: "Alice" }],
+    });
+    expect(res.success).toBe(true);
+    if (res.success) {
+      expect(res.data.memberIds).toEqual(["u1"]);
+      expect(res.data.inviteMembers[0].email).toBe("alice.test@gmail.com");
+    }
+  });
+
+  it("rejects invalid invited email addresses", () => {
+    const res = teamPayloadSchema.safeParse({
+      name: "Team A",
+      inviteMembers: [{ email: "not-an-email" }],
+    });
+    expect(res.success).toBe(false);
+  });
+});
