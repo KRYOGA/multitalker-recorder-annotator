@@ -6,6 +6,7 @@ import {
   POST as book,
   DELETE as cancel,
 } from "@/app/api/recordings/[id]/booking/route";
+import { DELETE as remove } from "@/app/api/recordings/[id]/route";
 import { GET as listSessions } from "@/app/api/recorder/sessions/route";
 import { POST as submitResult } from "@/app/api/recorder/sessions/[id]/result/route";
 import { POST as manage } from "@/app/api/admin/plan/route";
@@ -72,13 +73,34 @@ it.skipIf(
         durationMinutes: 20,
         beforeBufferMinutes: 0,
         afterBufferMinutes: 0,
-        sessionCount: 2,
+        sessionCount: 3,
       }),
     );
     expect(response.status).toBe(201);
     const { ids } = await response.json();
     const id = ids[0],
       ctx = { params: Promise.resolve({ id }) };
+    // Deleting draft #2 keeps #3 as #3, and the next session reuses #2.
+    expect(
+      (await remove(body({}), { params: Promise.resolve({ id: ids[1] }) }))
+        .status,
+    ).toBe(200);
+    const numberOf = async (rid: string) =>
+      (await prisma.recording.findUniqueOrThrow({ where: { id: rid } }))
+        .sessionNumber;
+    expect(await numberOf(ids[2])).toBe(3);
+    const refill = await create(
+      body({
+        title: "Session",
+        teamId: "team",
+        participantIds: speakers,
+        durationMinutes: 20,
+        beforeBufferMinutes: 0,
+        afterBufferMinutes: 0,
+      }),
+    );
+    expect(refill.status).toBe(201);
+    expect(await numberOf((await refill.json()).id)).toBe(2);
     expect(
       (
         await manage(
@@ -98,7 +120,7 @@ it.skipIf(
     expect(
       (
         await book(body({ startAt: at(20) }), {
-          params: Promise.resolve({ id: ids[1] }),
+          params: Promise.resolve({ id: ids[2] }),
         })
       ).status,
     ).toBe(409);
@@ -137,6 +159,7 @@ it.skipIf(
       ).toBe(200);
       clock.mockReturnValue(+start + 45 * 60000);
       const [second] = await list();
+      expect(second.sessionNumber).toBe(1);
       const done = { ...retry, recordingId: "take2", status: "completed",
         startTime: second.startTime, durationSeconds: 1200 };
       expect((await send(done)).status).toBe(409);

@@ -14,20 +14,17 @@ export async function GET(request: Request) {
       status: "CONFIRMED",
       confirmedStartAt: { gte: jstDateStartToUtc(date.data), lt: jstDateEndExclusiveToUtc(date.data) },
       attempts: { none: { success: true } },
-      topic: { isNot: null }, teamId: { not: null },
+      topic: { isNot: null }, teamId: { not: null }, sessionNumber: { not: null },
     },
     orderBy: { confirmedStartAt: "asc" },
     include: {
       participants: { include: { user: { select: { name: true } } }, orderBy: { userId: "asc" } }, topic: true,
-      team: { select: {
-        name: true,
-        recordings: { select: { id: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
-      } },
+      team: { select: { name: true } },
     },
   });
   const sessions = rows.map(r => ({
     sessionId: r.id, team: r.team!.name,
-    sessionNumber: r.team!.recordings.findIndex(item => item.id === r.id) + 1,
+    sessionNumber: r.sessionNumber!,
     startTime: r.confirmedStartAt!.toISOString(), durationMinutes: r.durationMinutes,
     participants: r.participants.map(p => p.userId),
     participantNames: r.participants.map(p => p.user.name),

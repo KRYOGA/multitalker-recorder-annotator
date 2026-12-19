@@ -103,6 +103,7 @@ model Recording {
   confirmedEndAt      DateTime?
   calendarSequence    Int             @default(0)
   teamId              String?
+  sessionNumber       Int?
   createdById         String
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
@@ -115,6 +116,7 @@ model Recording {
   attempts      Attempt[]
   supervisorIds String[]               @default([])
 
+  @@unique([teamId, sessionNumber])
   @@index([teamId])
 }
 

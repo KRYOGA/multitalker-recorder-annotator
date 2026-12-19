@@ -10,6 +10,17 @@ export const LEAD = 12 * 3600000;
 const REST = 5 * 60000;
 const LENGTH = 20 * 60000;
 export const day = (ms: number) => utcToJstDateStr(new Date(ms));
+export const SESSIONS_PER_TEAM = 12;
+
+// Session numbers are stored at creation so deleting a draft never renumbers
+// the others; new sessions take the smallest free numbers.
+export function nextSessionNumbers(used: (number | null)[], count: number) {
+  const taken = new Set(used);
+  const free: number[] = [];
+  for (let n = 1; n <= SESSIONS_PER_TEAM && free.length < count; n++)
+    if (!taken.has(n)) free.push(n);
+  return free.length === count ? free : null;
+}
 
 type Job = {
   id: string;
