@@ -6,7 +6,6 @@ import {
   CalendarCheck2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Hand,
   MousePointerClick,
   Plus,
@@ -70,28 +69,28 @@ interface ModalState {
   id?: string;
   dateStr: string;
   startTime: string;
-  // Merged availability can end on a later day, so the end keeps its own date.
-  endDateStr: string;
   endTime: string;
 }
 
 const ROW_HEIGHT_PX = 10; // 10px per 10 minutes => 60px per hour
 
-function buildTimeOptions(includeEnd24 = false): string[] {
+// Availability can only be registered between 09:00 and 22:00 (see jst.ts).
+const DAY_START_HOUR = 9;
+const DAY_END_HOUR = 22;
+
+function buildTimeOptions(fromMinutes: number, toMinutes: number): string[] {
   const opts: string[] = [];
-  for (let h = 0; h < 24; h++) {
-    for (let m = 0; m < 60; m += 10) {
-      opts.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
-    }
-  }
-  if (includeEnd24) {
-    opts.push("24:00");
+  for (let t = fromMinutes; t <= toMinutes; t += 10) {
+    const h = Math.floor(t / 60);
+    const m = t % 60;
+    opts.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
   }
   return opts;
 }
 
-const START_TIME_OPTIONS = buildTimeOptions(false);
-const END_TIME_OPTIONS = buildTimeOptions(true).slice(1); // 00:10 .. 24:00
+// A slot is at least 20 minutes: starts 09:00-21:40, ends 09:20-22:00.
+const START_TIME_OPTIONS = buildTimeOptions(DAY_START_HOUR * 60, DAY_END_HOUR * 60 - 20);
+const END_TIME_OPTIONS = buildTimeOptions(DAY_START_HOUR * 60 + 20, DAY_END_HOUR * 60);
 
 function slotIndexToTimeStr(slotIndex: number): string {
   const totalMinutes = slotIndex * 10;
@@ -116,7 +115,6 @@ export function AvailabilityCalendar({
 }: AvailabilityCalendarProps) {
   const [anchorDate, setAnchorDate] = useState(initialToday);
   const [viewDays, setViewDays] = useState<ViewDays>(7);
-  const [fullDay, setFullDay] = useState(false);
   const [touchMode, setTouchMode] = useState<TouchMode>("scroll");
 
   const [availabilities, setAvailabilities] = useState<AvailabilityItem[]>(
@@ -151,8 +149,8 @@ export function AvailabilityCalendar({
     return Array.from({ length: viewDays }, (_, i) => addJstDays(anchorDate, i));
   }, [anchorDate, viewDays]);
 
-  const startHour = fullDay ? 0 : 8;
-  const endHour = fullDay ? 24 : 22;
+  const startHour = DAY_START_HOUR;
+  const endHour = DAY_END_HOUR;
   const startSlot = startHour * 6;
   const endSlot = endHour * 6;
   const totalRows = endSlot - startSlot;
@@ -291,7 +289,7 @@ export function AvailabilityCalendar({
 
     try {
       const startDate = jstDateTimeToUtc(modal.dateStr, modal.startTime);
-      const endDate = jstDateTimeToUtc(modal.endDateStr, modal.endTime);
+      const endDate = jstDateTimeToUtc(modal.dateStr, modal.endTime);
       const diffMs = endDate.getTime() - startDate.getTime();
       if (diffMs <= 0) {
         throw new Error("終了時刻は開始時刻より後に設定してください。");
@@ -357,15 +355,12 @@ export function AvailabilityCalendar({
     const startDate = new Date(item.startAt);
     const endDate = new Date(item.endAt);
     const dateStr = utcToJstDateStr(startDate);
-    // The day holding the last minute, so an end at midnight reads as 24:00.
-    const endDateStr = utcToJstDateStr(new Date(endDate.getTime() - 1));
     setModal({
       mode: "edit",
       id: item.id,
       dateStr,
       startTime: utcToJstTimeStr(startDate),
-      endDateStr,
-      endTime: utcToJstEndTimeOnDate(endDate, endDateStr),
+      endTime: utcToJstEndTimeOnDate(endDate, dateStr),
     });
   };
 
@@ -430,21 +425,11 @@ export function AvailabilityCalendar({
 
             <button
               type="button"
-              onClick={() => setFullDay((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Clock className="h-3.5 w-3.5 text-slate-500" />
-              {fullDay ? "08-22時" : "24時間"}
-            </button>
-
-            <button
-              type="button"
               onClick={() =>
                 setModal({
                   mode: "create",
                   dateStr: visibleDates[0],
                   startTime: "10:00",
-                  endDateStr: visibleDates[0],
                   endTime: "12:00",
                 })
               }
@@ -885,54 +870,20 @@ export function AvailabilityCalendar({
             <form onSubmit={handleModalSubmit} className="space-y-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  開始日（JST）
+                  日付（JST）
                 </label>
                 <input
                   type="date"
                   required
                   value={modal.dateStr}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    if (!next) return;
-                    setModal((m) =>
-                      m
-                        ? {
-                            ...m,
-                            dateStr: next,
-                            // Move the end by the same number of days.
-                            endDateStr: addJstDays(
-                              m.endDateStr,
-                              Math.round(
-                                (jstDateStartToUtc(next).getTime() -
-                                  jstDateStartToUtc(m.dateStr).getTime()) /
-                                  86400000,
-                              ),
-                            ),
-                          }
-                        : m,
-                    );
-                  }}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  終了日（JST）
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={modal.endDateStr}
                   onChange={(e) =>
-                    setModal((m) =>
-                      m && e.target.value
-                        ? { ...m, endDateStr: e.target.value }
-                        : m,
-                    )
+                    setModal((m) => (m ? { ...m, dateStr: e.target.value } : m))
                   }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  登録できるのは 09:00〜22:00 です。
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

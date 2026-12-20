@@ -1,9 +1,14 @@
 import { z } from "zod";
-import { isTenMinuteTick, jstDateStartToUtc } from "./jst";
+import {
+  AVAILABILITY_END_TIME,
+  AVAILABILITY_START_TIME,
+  isTenMinuteTick,
+  isWithinAvailabilityHours,
+  jstDateStartToUtc,
+} from "./jst";
 import { TEAM_COLOR_KEYS } from "./team-colors";
 
 const MIN_AVAILABILITY_SPAN_MS = 20 * 60 * 1000;
-const MAX_AVAILABILITY_SPAN_MS = 24 * 60 * 60 * 1000;
 
 export const availabilityPayloadSchema = z
   .object({
@@ -43,11 +48,11 @@ export const availabilityPayloadSchema = z
           message: "参加可能日時は20分以上で登録してください。",
         });
       }
-      if (diffMs > MAX_AVAILABILITY_SPAN_MS) {
+      if (diffMs > 0 && !isWithinAvailabilityHours(start, end)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["endAt"],
-          message: "1回の登録は24時間以内にしてください。",
+          message: `参加可能日時は同じ日の${AVAILABILITY_START_TIME}〜${AVAILABILITY_END_TIME}の範囲で登録してください。`,
         });
       }
     }
