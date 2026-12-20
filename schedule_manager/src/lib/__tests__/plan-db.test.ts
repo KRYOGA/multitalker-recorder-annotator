@@ -127,6 +127,15 @@ it.skipIf(
     expect(
       (await book(body({ startAt: at(30), proposalOnly: true }), ctx)).status,
     ).toBe(409);
+    // A stale manual form that still shows the draft cannot move the booking.
+    expect(
+      (
+        await book(
+          body({ startAt: at(30), directlyConfirmed: true, expectedStatus: "DRAFT" }),
+          ctx,
+        )
+      ).status,
+    ).toBe(409);
     const key = "x".repeat(32);
     vi.stubEnv("RECORDER_API_TOKEN", key);
     const headers = { Authorization: "Bearer " + key };
@@ -154,8 +163,12 @@ it.skipIf(
       expect(await list()).toEqual([]);
       expect((await book(body({ startAt: at(25) }), ctx)).status).toBe(409);
       expect(
-        (await book(body({ startAt: at(25), directlyConfirmed: true }), ctx))
-          .status,
+        (
+          await book(
+            body({ startAt: at(25), directlyConfirmed: true, expectedStatus: "DRAFT" }),
+            ctx,
+          )
+        ).status,
       ).toBe(200);
       clock.mockReturnValue(+start + 45 * 60000);
       const [second] = await list();

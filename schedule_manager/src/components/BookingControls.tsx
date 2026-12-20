@@ -84,7 +84,8 @@ export function BookingControls({
       const res = await fetch(`/api/recordings/${recordingId}/booking`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startAt, directlyConfirmed }),
+        // directlyConfirmed still allows the under-12-hour exception.
+        body: JSON.stringify({ startAt, directlyConfirmed, expectedStatus: status }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

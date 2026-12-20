@@ -1,5 +1,9 @@
 import type { Prisma } from "@prisma/client";
-import { utcToJstDateStr, jstDateEndExclusiveToUtc } from "./jst";
+import {
+  clipToAvailabilityHours,
+  utcToJstDateStr,
+  jstDateEndExclusiveToUtc,
+} from "./jst";
 import {
   extractCandidates,
   mergeIntervals,
@@ -76,8 +80,12 @@ export async function loadContext(
   ]);
   const free: Context["free"] = {};
   for (const u of users)
+    // Rows saved before the 09:00-22:00 rule are trimmed, so nothing is
+    // proposed outside those hours.
     free[u.id] = mergeIntervals(
-      u.availabilities.map((a) => ({ startMs: +a.startAt, endMs: +a.endAt })),
+      clipToAvailabilityHours(
+        u.availabilities.map((a) => ({ startMs: +a.startAt, endMs: +a.endAt })),
+      ),
     );
   const fixed = confirmed.flatMap((r) =>
     r.confirmedStartAt && r.confirmedEndAt
