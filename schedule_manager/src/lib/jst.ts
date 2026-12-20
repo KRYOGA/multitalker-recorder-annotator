@@ -125,6 +125,39 @@ export function getJstWeekDates(anchorDateStr: string): string[] {
   return Array.from({ length: 7 }, (_, i) => addJstDays(mondayStr, i));
 }
 
+// Availability can only be registered between 09:00 and 22:00 JST on one day:
+// no late-night or overnight recordings.
+export const AVAILABILITY_START_TIME = "09:00";
+export const AVAILABILITY_END_TIME = "22:00";
+
+export function isWithinAvailabilityHours(start: Date, end: Date): boolean {
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return false;
+  const day = utcToJstDateStr(start);
+  return (
+    start.getTime() >= jstDateTimeToUtc(day, AVAILABILITY_START_TIME).getTime() &&
+    end.getTime() <= jstDateTimeToUtc(day, AVAILABILITY_END_TIME).getTime()
+  );
+}
+
+// Trim intervals to the hours above, splitting any that span several days.
+export function clipToAvailabilityHours<T extends { startMs: number; endMs: number }>(
+  intervals: T[],
+): { startMs: number; endMs: number }[] {
+  const out: { startMs: number; endMs: number }[] = [];
+  for (const { startMs, endMs } of intervals) {
+    let day = utcToJstDateStr(new Date(startMs));
+    const lastDay = utcToJstDateStr(new Date(endMs));
+    for (;;) {
+      const from = Math.max(startMs, jstDateTimeToUtc(day, AVAILABILITY_START_TIME).getTime());
+      const to = Math.min(endMs, jstDateTimeToUtc(day, AVAILABILITY_END_TIME).getTime());
+      if (from < to) out.push({ startMs: from, endMs: to });
+      if (day >= lastDay) break;
+      day = addJstDays(day, 1);
+    }
+  }
+  return out;
+}
+
 export function isTenMinuteTick(date: Date): boolean {
   if (Number.isNaN(date.getTime())) return false;
   const ms = date.getTime();

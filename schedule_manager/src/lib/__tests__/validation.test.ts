@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jstDateTimeToUtc } from "../jst";
+import { clipToAvailabilityHours, jstDateTimeToUtc } from "../jst";
 import {
   availabilityPayloadSchema,
   recordingPayloadSchema,
@@ -53,6 +53,35 @@ describe("availabilityPayloadSchema", () => {
       availabilityPayloadSchema.safeParse({ startAt: start, endAt: end })
         .success,
     ).toBe(false);
+  });
+
+  it("only accepts 09:00-22:00 on a single day", () => {
+    const ok = (d1: string, t1: string, d2: string, t2: string) =>
+      availabilityPayloadSchema.safeParse({
+        startAt: jstDateTimeToUtc(d1, t1).toISOString(),
+        endAt: jstDateTimeToUtc(d2, t2).toISOString(),
+      }).success;
+    expect(ok("2026-12-15", "09:00", "2026-12-15", "22:00")).toBe(true);
+    expect(ok("2026-12-15", "08:50", "2026-12-15", "10:00")).toBe(false);
+    expect(ok("2026-12-15", "21:00", "2026-12-15", "22:10")).toBe(false);
+    expect(ok("2026-12-15", "22:00", "2026-12-15", "23:00")).toBe(false);
+    expect(ok("2026-12-15", "21:00", "2026-12-16", "10:00")).toBe(false);
+    expect(ok("2026-12-15", "09:00", "2026-12-16", "22:00")).toBe(false);
+  });
+});
+
+describe("clipToAvailabilityHours", () => {
+  it("trims rows saved before the rule and splits multi-day ones", () => {
+    const at = (d: string, t: string) => +jstDateTimeToUtc(d, t);
+    expect(
+      clipToAvailabilityHours([
+        { startMs: at("2026-12-15", "08:00"), endMs: at("2026-12-16", "23:00") },
+        { startMs: at("2026-12-17", "22:30"), endMs: at("2026-12-18", "08:00") },
+      ]),
+    ).toEqual([
+      { startMs: at("2026-12-15", "09:00"), endMs: at("2026-12-15", "22:00") },
+      { startMs: at("2026-12-16", "09:00"), endMs: at("2026-12-16", "22:00") },
+    ]);
   });
 });
 

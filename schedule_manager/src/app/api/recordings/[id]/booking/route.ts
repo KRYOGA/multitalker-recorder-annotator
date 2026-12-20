@@ -39,9 +39,13 @@ export async function POST(request: NextRequest, context: Params) {
           )
         )
           return conflict("固定チームの話者4名を確認してください。");
-        if (parsed.data.proposalOnly && rec.status !== "DRAFT")
+        if (
+          (parsed.data.proposalOnly && rec.status !== "DRAFT") ||
+          (parsed.data.expectedStatus &&
+            rec.status !== parsed.data.expectedStatus)
+        )
           return conflict(
-            "別の管理者が日程を確定済みです。日程案を更新してください。",
+            "別の管理者が日程を変更済みです。画面を更新してください。",
           );
         const ctx = await loadContext(tx, id);
         if (!Number.isFinite(ctx.start))
