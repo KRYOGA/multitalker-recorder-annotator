@@ -89,9 +89,9 @@ export function CandidateList({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           startAt: new Date(slot.recordingStartMs).toISOString(),
-          // Confirming a draft must not move a booking another admin has
-          // already confirmed from a stale list: the API then returns 409.
-          proposalOnly: recordingStatus === RecordingStatus.DRAFT,
+          // A stale list must not move a booking another admin has just
+          // confirmed: the API returns 409 when the status has changed.
+          expectedStatus: recordingStatus,
         }),
       });
       const data = await res.json().catch(() => ({}));

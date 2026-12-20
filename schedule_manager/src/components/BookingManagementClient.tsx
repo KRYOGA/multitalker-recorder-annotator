@@ -125,7 +125,11 @@ export function BookingManagementClient({
       const res = await fetch(`/api/recordings/${modalRec.id}/booking`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startAt, directlyConfirmed }),
+        body: JSON.stringify({
+          startAt,
+          directlyConfirmed,
+          expectedStatus: modalRec.status,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

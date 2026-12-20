@@ -111,6 +111,9 @@ export const updateUserRoleSchema = z.object({
 export const confirmBookingSchema = z.object({
   proposalOnly: z.boolean().default(false),
   directlyConfirmed: z.boolean().default(false),
+  // The status the admin's screen showed. A stale screen gets 409 instead of
+  // silently moving a booking another admin has just confirmed or changed.
+  expectedStatus: z.enum(["DRAFT", "CONFIRMED", "CANCELLED"]).optional(),
   startAt: z
     .string()
     .datetime({ offset: true })
