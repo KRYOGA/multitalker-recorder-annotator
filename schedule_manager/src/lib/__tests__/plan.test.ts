@@ -141,6 +141,24 @@ describe("Recording plan", () => {
     expect(picks).toHaveLength(7);
     expect(picks.find((p) => p.id === "abcd")?.start).toBe(t);
   });
+  it("moves a flexible team to a later day to save joint speaker visits", () => {
+    const day2 = t + 86400000;
+    const picks = propose(
+      [
+        {
+          jobs: ["abcd"],
+          slots: [slot(t), slot(day2)].map((s) => ({ ...s, ids: [..."ABCD"] })),
+        },
+        {
+          jobs: ["abef"],
+          slots: [{ ...slot(day2 + 60 * m), ids: [..."ABEF"] }],
+        },
+      ],
+      [],
+    );
+    // Both on day 2: A, B, C, D, E, F each come once (6 speaker-days, not 8).
+    expect(picks.map((p) => p.start)).toEqual([day2, day2 + 60 * m]);
+  });
   it("uses exact lead and project boundaries", () => {
     const ctx = context();
     ctx.end = t + 20 * m;
