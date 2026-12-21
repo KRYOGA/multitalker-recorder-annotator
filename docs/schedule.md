@@ -67,12 +67,14 @@ python3 -m venv .venv
 - RECORDER_API_TOKEN は `openssl rand -hex 32` で作成し、Mac と Next.js のサーバー環境に同じ値を指定する。ブラウザには渡さない。ローカル初期化スクリプトは Next.js の開発用に `schedule_manager/.env.development.local` を作成する。
 - RECORDER_CONTROL_KEY は別途 `openssl rand -hex 16` で作成して Mac だけに設定する。日程連携の操作に使用する。従来の手動録音や端末操作はこのキーの対象外なので、収録用の信頼できる LAN 内で利用する。
 - 本番用には別の鍵を用意し、SCHEDULE_URL を HTTPS のオリジンに変更する。送信待ちの結果は切り替え前に同期する。設定変更後は各サーバーを再起動する。
+- [CI/CD](../schedule_manager/docs/ci-cd.md) では Vercel CLI を `schedule_manager/` で実行する。Vercel のプロジェクトルートは CLI の作業ディレクトリから見た `.` とする。プレビューと本番で DB と鍵を分ける。
 
 ## テスト
 
 ```sh
 .venv/bin/python -m unittest discover -s tests
 (cd schedule_manager && npm run lint && npm run typecheck && npm test && npm run build)
+node --test .github/scripts/verify-target.test.mjs
 ```
 
 DB 結合テストは CI と同様、localhost 上でマイグレーション済みの空の専用スキーマ `recording_test_1` などを指定したときだけ実行する。
