@@ -1,0 +1,219 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  PARTICIPANT
+  ADMIN
+}
+
+enum RecordingStatus {
+  DRAFT
+  CONFIRMED
+  CANCELLED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  role          UserRole  @default(PARTICIPANT)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts              Account[]
+  sessions              Session[]
+  availabilities        Availability[]
+  recordingParticipants RecordingParticipant[]
+  createdRecordings     Recording[]            @relation("CreatedRecordings")
+  teamMemberships       TeamMember[]
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@id([identifier, token])
+}
+
+model Availability {
+  id        String   @id @default(cuid())
+  userId    String
+  startAt   DateTime
+  endAt     DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startAt, endAt])
+}
+
+model Recording {
+  id                  String          @id @default(cuid())
+  title               String
+  durationMinutes     Int
+  beforeBufferMinutes Int             @default(0)
+  afterBufferMinutes  Int             @default(0)
+  location            String?
+  notes               String?
+  searchStartDate     DateTime?
+  searchEndDate       DateTime?
+  status              RecordingStatus @default(DRAFT)
+  confirmedStartAt    DateTime?
+  confirmedEndAt      DateTime?
+  calendarSequence    Int             @default(0)
+  teamId              String?
+  sessionNumber       Int?
+  createdById         String
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  team          Team?                  @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  createdBy     User                   @relation("CreatedRecordings", fields: [createdById], references: [id])
+  participants  RecordingParticipant[]
+  notifications NotificationLog[]
+  topic         Topic?
+  attempts      Attempt[]
+  supervisorIds String[]               @default([])
+
+  @@unique([teamId, sessionNumber])
+  @@index([teamId])
+}
+
+model Team {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  color       String   @default("indigo")
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members    TeamMember[]
+  recordings Recording[]
+}
+
+model TeamMember {
+  teamId  String
+  userId  String
+  addedAt DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+}
+
+model RecordingParticipant {
+  recordingId String
+  userId      String
+  assignedAt  DateTime @default(now())
+
+  recording Recording @relation(fields: [recordingId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([recordingId, userId])
+  @@index([userId])
+}
+
+enum NotificationType {
+  BOOKING_CONFIRMED
+  BOOKING_RESCHEDULED
+  BOOKING_CANCELLED
+  RECORDING_ABORTED
+  REMINDER_24H
+  REMINDER_1H
+}
+
+enum NotificationStatus {
+  SENT
+  SKIPPED
+  FAILED
+}
+
+model NotificationLog {
+  id            String             @id @default(cuid())
+  recordingId   String
+  type          NotificationType
+  status        NotificationStatus
+  recipients    String
+  subject       String
+  targetStartAt DateTime?
+  errorMessage  String?
+  sentAt        DateTime           @default(now())
+
+  recording Recording @relation(fields: [recordingId], references: [id], onDelete: Cascade)
+
+  @@index([recordingId, type, targetStartAt])
+  @@index([sentAt])
+}
+
+model Project {
+  id           Int      @id @default(1)
+  name         String
+  startAt      DateTime
+  endExclusive DateTime
+}
+
+model Topic {
+  recordingId String    @id
+  title       String    @unique
+  description String
+  recording   Recording @relation(fields: [recordingId], references: [id], onDelete: Cascade)
+}
+
+model Attempt {
+  id          String    @id @default(cuid())
+  recordingId String
+  recording   Recording @relation(fields: [recordingId], references: [id], onDelete: Restrict)
+  startAt     DateTime
+  endAt       DateTime
+  speakerIds  String[]
+  success     Boolean
+  memo        String
+  localRecordingId String? @unique
+  durationSeconds  Int?
+  bookingVersion   String?
+
+  @@unique([recordingId, startAt])
+}

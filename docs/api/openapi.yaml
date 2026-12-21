@@ -1,0 +1,97 @@
+openapi: 3.0.3
+info:
+  title: Recorder integration
+  version: 1.0.0
+security:
+  - recorder: []
+paths:
+  /api/recorder/sessions:
+    get:
+      operationId: listSessions
+      summary: List confirmed, topic-assigned, unfinished bookings by JST start date
+      parameters:
+        - in: query
+          name: date
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Bookings ordered by start time
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Session' }
+        '400': { description: Invalid date }
+        '401': { description: Invalid or missing recorder credential }
+  /api/recorder/sessions/{id}/result:
+    post:
+      operationId: recordResult
+      summary: Submit an operator-reviewed result after the scheduled end
+      parameters:
+        - in: path
+          name: id
+          required: true
+          description: sessionId from listSessions
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Result' }
+      responses:
+        '200':
+          description: Created or replayed identical result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, description: Attempt ID }
+        '400': { description: Invalid payload }
+        '401': { description: Invalid or missing recorder credential }
+        '409': { description: Stale booking or conflicting result. Review manually. }
+        '425': { description: Retry after scheduled end }
+components:
+  securitySchemes:
+    recorder:
+      type: http
+      scheme: bearer
+  schemas:
+    Version:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: Opaque booking fingerprint returned by listSessions
+    Session:
+      type: object
+      required: [sessionId, team, sessionNumber, startTime, durationMinutes, participants, participantNames, topicId, version]
+      properties:
+        sessionId: { type: string, description: Stable across retries }
+        team: { type: string }
+        sessionNumber: { type: integer, minimum: 1, maximum: 12, description: 'Stored when the session is created; deleting a draft never renumbers the others' }
+        startTime: { type: string, format: date-time, description: ISO UTC timestamp }
+        durationMinutes: { type: integer }
+        participants:
+          type: array
+          items: { type: string, description: User ID }
+        participantNames:
+          type: array
+          description: Display names in the same order as participants
+          items: { type: string, nullable: true }
+        topicId: { type: string, description: Topic primary key equals sessionId }
+        version: { $ref: '#/components/schemas/Version' }
+    Result:
+      type: object
+      additionalProperties: false
+      required: [recordingId, startTime, version, status, durationSeconds]
+      properties:
+        recordingId: { type: string, pattern: '^[A-Za-z0-9_-]{1,100}$', description: Unique local take ID }
+        startTime: { type: string, format: date-time, description: Exact UTC value from listSessions }
+        version: { $ref: '#/components/schemas/Version' }
+        status: { type: string, enum: [completed, retry] }
+        durationSeconds: { type: integer, minimum: 0, maximum: 86400 }
