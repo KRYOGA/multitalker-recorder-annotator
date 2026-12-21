@@ -1,24 +1,24 @@
-# Recording 日程調整 Web アプリ
+# Recording scheduling web app
 
-[セットアップと録音サーバー連携](../docs/schedule.md) · [API仕様](../docs/api/openapi.yaml)
+[Setup and recording server integration](../docs/schedule.md) · [API specification](../docs/api/openapi.yaml)
 
-研究チームの空き時間から録音日程を提案し、管理者が確定する。録音後はセッションごとに結果を記録し、再収録を含めて研究の進捗を管理する。
+The app proposes recording schedules from the research team's free time, and an admin confirms them. After recording, results are logged per session, and the study's progress is tracked, including re-recordings.
 
-管理者は「録音計画」（`/admin/plan`）で対象期間を保存し、チーム管理で話者4名ずつを登録する。チームごとのセッションを作成し、録音計画の各行からトピックと説明を登録する。**対象期間が未設定の間は日程案が表示されない。**
+On the 「録音計画」 (Recording plan) screen (`/admin/plan`), the admin saves the target period and registers four speakers per team under team management. The admin then creates each team's sessions and registers a topic and description from each row of the recording plan. **No schedule proposals are shown until the target period is set.**
 
-[運用フローとチーム編成](docs/workflow.md) · [トピック記入表](docs/topics.md) · [24時間運用の設計](docs/deployment.md)
+[Workflow and team composition](docs/workflow.md) · [Topic sheet](docs/topics.md) · [Design for 24-hour operation](docs/deployment.md)
 
-## 無料枠で24時間利用する場合
+## Running 24/7 on free tiers
 
-個人利用または非商用利用の範囲で Vercel Hobby と Neon Free を使う。DB は利用がないときに自動停止し、次のアクセスで復帰する。復帰時は表示に時間がかかることがある。稼働確認は本番デプロイ時と手動実行時だけ行う。無料枠を使い切ると利用できなくなることがあるため、[利用量の目安](docs/deployment.md#無料枠での運用)を確認する。
+Vercel Hobby and Neon Free are used within the scope of personal or non-commercial use. The DB suspends automatically when idle and resumes on the next access, so pages may take a while to load after resuming. Health checks run only at production deploy time and when run manually. Using up a free tier may make the app unavailable, so check the [usage guidelines](docs/deployment.md#running-on-free-tiers).
 
-参加者は Vercel の固定 HTTPS URL を開き、Google でログインする。日程データは Neon に保存する。公開後は開発用 Mac、Docker、録音サーバーを停止していても日程を管理できる。録音そのものには収録用 Mac が必要になる。
+Participants open Vercel's fixed HTTPS URL and log in with Google. Schedule data is stored in Neon. Once published, schedules can be managed even when the development Mac, Docker, and the recording server are stopped. The recording itself still requires the recording Mac.
 
-**ローカル起動だけでは公開されない。** [本番設定](docs/deployment.md)に従い、別回線からログインを確認してから URL を共有する。
+**Running locally does not publish the app.** Follow the [production setup](docs/deployment.md) and confirm login from a different network before sharing the URL.
 
-## ローカルでの起動
+## Running locally
 
-[初期設定](../docs/schedule.md)が済んでいる場合は、Docker Desktop を起動し、リポジトリのルートから次の順に実行する。
+If the [initial setup](../docs/schedule.md) is done, start Docker Desktop and run the following from the repository root.
 
 ```sh
 cd schedule_manager
@@ -26,121 +26,121 @@ docker compose up -d --wait
 npm run dev
 ```
 
-**`npm run dev` だけでは PostgreSQL は起動しない。** `--wait` で DB が接続を受け付けるまで待ってから Next.js を起動し、[ログイン画面](http://localhost:3000/login)を開く。
+**`npm run dev` alone does not start PostgreSQL.** `--wait` waits until the DB accepts connections; then start Next.js and open the [login page](http://localhost:3000/login).
 
 <details>
-<summary>Google ログイン後に <code>error=Configuration</code>（HTTP 500）が表示される場合</summary>
+<summary>If <code>error=Configuration</code> (HTTP 500) appears after Google login</summary>
 <description>
 
-認証時に DB へ接続できないと、このエラーが出ることがある。別のターミナルで `schedule_manager/` に移動し、`docker compose ps -a` で `db` の状態を確認する。
+This error can appear when the DB is unreachable during authentication. In another terminal, move to `schedule_manager/` and check the state of `db` with `docker compose ps -a`.
 
-- 停止している場合は `docker compose up -d --wait` を実行し、ログイン画面からもう一度ログインする。
-- コード更新後は `npx prisma migrate status` で未適用のマイグレーションを確認する。未適用分がある場合は、`.env` の `DATABASE_URL` が対象のローカル DB を指すことを確認し、既存データをバックアップしてから `npm run db:deploy` で適用する。
-- 解消しない場合は、開発サーバーのログで `[auth][error]` と `[auth][cause]` を確認する。ログを共有するときは、認証コードを含むコールバック URL や秘密情報を除く。
+- If it is stopped, run `docker compose up -d --wait` and log in again from the login page.
+- After pulling code updates, check for unapplied migrations with `npx prisma migrate status`. If any are pending, confirm that `DATABASE_URL` in `.env` points to the intended local DB, back up existing data, and apply them with `npm run db:deploy`.
+- If the problem persists, check `[auth][error]` and `[auth][cause]` in the dev server log. When sharing logs, remove callback URLs containing auth codes and any secrets.
 
 </description>
 </details>
 
-## 今回の録音計画
+## Recording plan for this study
 
-管理者がプロジェクトの開始日・終了日を指定し、話者と固定チームを手動で登録する。今回は単一プロジェクトを対象とし、プロジェクト間の予定共有や競合調整は扱わない。
+The admin sets the project's start and end dates and registers speakers and fixed teams manually. This study covers a single project; sharing schedules or resolving conflicts across projects is out of scope.
 
-| 項目 | 要件 |
+| Item | Requirement |
 | --- | --- |
-| 話者とチーム | 話者7名（A〜G）、各4名の固定7チーム。各話者は4チームに所属 |
-| 収録目標 | 各チーム12セッション、全84セッション。実施順は自由 |
-| 正味録音時間 | 1セッション20分、全体28時間（最低目標26時間）、話者ごとに48セッション・16時間 |
-| 立ち会い | 話者4名とは別に管理者が常時1名以上必要。途中交代可 |
-| 参加可能日時 | 日本時間（Asia/Tokyo）固定。開始・終了は10分刻み、1枠20分以上。登録できるのは同じ日の09:00〜22:00のみで、深夜・日をまたぐ枠は対象外 |
-| 録音日程 | 開始は5分刻み。1回の集合で1セッションから実施できる |
-| 話者の負担 | チームを問わず1人1日最大6セッション。失敗した回も含む |
-| 設備と休憩 | 同時録音は禁止。チームが変わっても録音間に最低5分の休憩を設ける |
+| Speakers and teams | 7 speakers (A–G) in 7 fixed teams of 4. Each speaker belongs to 4 teams |
+| Recording target | 12 sessions per team, 84 sessions in total. Any order |
+| Net recording time | 20 minutes per session, 28 hours in total (minimum target 26 hours); 48 sessions and 16 hours per speaker |
+| Attendance | At least one admin, separate from the 4 speakers, must attend at all times. Admins may take turns |
+| Availability | Fixed to Japan time (Asia/Tokyo). Start and end in 10-minute steps, at least 20 minutes per slot. Only slots between 09:00 and 22:00 on the same day can be registered; late-night slots and slots crossing midnight are excluded |
+| Recording schedule | Starts in 5-minute steps. A single session is enough for a meetup |
+| Speaker load | At most 6 sessions per person per day across all teams, including failed sessions |
+| Equipment and breaks | No simultaneous recordings. Keep a break of at least 5 minutes between recordings, even when switching teams |
 
-## 利用者と認証
+## Users and authentication
 
-- 利用者は「参加者」「アノテーター」「管理者」とする。アノテーターはこのアプリでは参加者と同じ権限を持ち、加えてアノテーションツール（human-ai-lab/multitalker-annotator）にログインできる。
-- Googleアカウント（Gmail）でログインする（Auth.js / Google OAuth）。
-- URLを知っていれば誰でもGoogleアカウントでログインでき、初回ログイン時に自動で「参加者」として登録される。
-- 管理者は初回ログイン前のメンバーであっても、Gmailアドレスを入力して事前にチームへ登録でき、本人がGoogleログインした際に自動でアカウントが紐づく。
-- 初期管理者は環境変数で指定し、既存の管理者は管理画面から他ユーザーのロール（参加者・アノテーター・管理者）を変更できる。
-- 管理者自身も参加者としてRecordingに参加し、参加可能日時を登録できる。
-- 研究チーム内での利用を想定しているため、参加者（非管理者）も全Recording一覧・他参加者の氏名・候補日時を閲覧できる。ただし、Recordingの作成・編集・確定・変更・キャンセル・中止や、管理者権限の付与および管理画面の操作は管理者のみ可能とする。
+- There are three kinds of users: 「参加者」 (participant), 「アノテーター」 (annotator) and 「管理者」 (admin). In this app an annotator has the same permissions as a participant, and can additionally sign in to the annotation tool (human-ai-lab/multitalker-annotator).
+- Users log in with a Google account (Gmail) via Auth.js / Google OAuth.
+- Anyone with the URL can log in with a Google account and is automatically registered as a participant on first login.
+- Admins can add members to teams in advance by entering their Gmail address, even before the member's first login. The account is linked automatically when that person logs in with Google.
+- Initial admins are specified via an environment variable. Existing admins can change other users' roles (participant, annotator, admin) from the admin screens.
+- Admins can also join Recordings as participants and register their availability.
+- Because the app is meant for use within the research team, participants (non-admins) can also view all Recordings, other participants' names, and candidate times. However, only admins can create, edit, confirm, change, cancel, or call off a Recording, grant admin rights, or use the admin screens.
 
-管理者専用の操作とデータへのアクセスはサーバー側でも権限を確認する。話者として参加する管理者は、その回の立ち会い担当を兼ねられない。
+Admin-only operations and data access are also checked on the server side. An admin who joins a session as a speaker cannot also be its attending admin.
 
-## 日程調整の流れ
+## Scheduling flow
 
-1. 管理者が録音計画を作成し、各セッションにトピックを割り当てる。
-2. 話者と立ち会い管理者が空き時間を登録する。
-3. 予定の更新ごとに、システムが全チームの未確定分をまとめて再計算する。確定済みの予約は動かさない。
-4. 管理者が日時・立ち会い担当・部屋・機材を確認し、原則として**開始12時間前まで**に日程を確定する。
-5. 管理者が録音結果を登録し、再収録が必要なセッションを再調整する。
+1. The admin creates the recording plan and assigns a topic to each session.
+2. Speakers and attending admins register their free time.
+3. On every schedule update, the system recalculates the unconfirmed sessions of all teams together. Confirmed bookings are not moved.
+4. The admin checks the date/time, attending admin, room, and equipment, and as a rule confirms the schedule **at least 12 hours before the start**.
+5. The admin records the recording results and reschedules sessions that need re-recording.
 
 <details>
-<summary>録音計画とトピックの管理</summary>
+<summary>Managing the recording plan and topics</summary>
 <description>
 
-管理者はチームを作成・編集し、選択したチームの4名を参加者として複数のセッションをまとめて作成できる。タイトルとチームを指定し、必要に応じて場所やメモを登録する。
+Admins can create and edit teams, and create multiple sessions at once with the four members of the selected team as participants. They specify a title and team, and optionally register a location and memo.
 
-管理者はチームとセッション番号の組み合わせごとに、事前に決めたトピック名と説明を登録する。全84件で異なるトピックを使う。日程変更・再収録でも割り当てを維持する。トピックは管理者のみ閲覧でき、参加者向けの画面・API・通知には含めない。ファシリテーターの割り当てはアプリで扱わない。
+For each combination of team and session number, the admin registers a topic name and description decided in advance. All 84 sessions use distinct topics, and the assignment is kept through schedule changes and re-recordings. Topics are visible to admins only and are not included in participant-facing screens, APIs, or notifications. The app does not handle facilitator assignment.
 
 </description>
 </details>
 
 <details>
-<summary>空き時間の入力と日程案の最適化</summary>
+<summary>Entering availability and optimizing schedule proposals</summary>
 <description>
 
-空き時間はユーザー単位で登録し、所属する全チームで再利用する。週表示のカレンダーで日付と時刻を指定し、複数枠を登録・変更・削除できる。PC のドラッグ、スマートフォンのタッチ操作、時刻入力に対応する。繰り返し登録は不要。
+Availability is registered per user and reused across all teams the user belongs to. In a weekly calendar view, users specify dates and times and can register, change, and delete multiple slots. Mouse dragging on PC, touch on smartphones, and time input are supported. Recurring entries are not needed.
 
-録音対象期間内で、チーム全員の空き時間と立ち会い条件を満たす枠を抽出する。開始まで12時間未満の枠は自動提案から除外する。確定済みの予約と提案分を合わせて重複・休憩・日次上限を判定し、各チームの残り目標を超えないようにする。
+Within the recording period, the system extracts slots where all team members are available and the attendance conditions are met. Slots starting less than 12 hours ahead are excluded from automatic proposals. Overlaps, breaks, and daily limits are checked against confirmed bookings and proposals together, and no team exceeds its remaining target.
 
-準備・片付けの時間は計算に含めない。6回連続の場合は録音120分と休憩5回で最低145分を要する。同日に間隔を空けて参加してもよい。
+Setup and cleanup time are not included. Six consecutive sessions take at least 145 minutes: 120 minutes of recording and five breaks. Attending at separate times on the same day is allowed.
 
-管理画面は表示時と「日程案を更新」操作時に最新の予定で再計算する。表示中は30秒ごとに更新し、編集中や非表示の間は自動更新を止める。確定時にサーバー側でも条件を再検証する。
+The admin screen recalculates with the latest schedules when it is shown and when 「日程案を更新」 (Refresh proposals) is clicked. While displayed, it refreshes every 30 seconds; auto-refresh pauses while editing or while the tab is hidden. The server re-validates the conditions on confirmation as well.
 
-日程案の探索では処理時間を抑えるため、途中で比較対象を絞る（ビームサーチ）。全組み合わせでの最適性は保証しない。複数の案がある場合は以下の順に比較し、上位の条件が同じときに次の条件を使う。
+To keep processing time down, the schedule search narrows the candidates it compares along the way (beam search). Optimality over all combinations is not guaranteed. When several proposals exist, they are compared in the following order; the next criterion is used only when the higher ones are equal.
 
-1. 録音可能な総セッション数を最大化する。
-2. 集合回数を最小化する。各話者の参加日数を合計し、同じ日の複数回の参加は1日と数える。
-3. 最後の録音をできるだけ早く終える。
-4. セッション間の余分な待機時間を最小化する。
+1. Maximize the total number of sessions that can be recorded.
+2. Minimize the number of speaker meetups: the sum of each speaker's attendance days, where multiple attendances on the same day count as one day.
+3. Finish the last recording as early as possible.
+4. Minimize extra waiting time between sessions.
 
 </description>
 </details>
 
 <details>
-<summary>確定期限の例外、変更、キャンセル、中止</summary>
+<summary>Deadline exceptions, changes, cancellations, and calling off</summary>
 <description>
 
-開始まで12時間を切った場合は、参加者全員に直接確認した管理者が手動確定できる。候補からの確定・手動確定・日程変更のいずれでも、立ち会い、重複禁止、休憩、1日の上限を守る。参加者が異なる場合も同時録音は認めない。
+When less than 12 hours remain before the start, an admin who has checked directly with all participants can confirm manually. Whether confirming from a candidate, confirming manually, or changing the schedule, the attendance, no-overlap, break, and daily-limit rules apply. Simultaneous recordings are not allowed even when the participants differ.
 
-参加者は確定後も空き時間を編集できる。確定枠をカバーできなくなる場合は警告を表示し、管理者への直接連絡を促す。空き時間の変更だけで予約は取り消さない。管理者が予約をキャンセルすると再調整に戻り、録音自体を中止すると再調整の対象から外れる。
+Participants can edit their availability after confirmation. If a change means a confirmed slot is no longer covered, a warning is shown prompting them to contact an admin directly. Changing availability alone never cancels a booking. When an admin cancels a booking, it returns to rescheduling; when the recording itself is called off, it is removed from rescheduling.
 
 </description>
 </details>
 
-## 録音結果と進捗
+## Recording results and progress
 
-管理者が各回の結果を「完了」または「再収録」として記録し、任意でメモを残す。完了したセッションだけを目標達成数と正味録音時間に加算する。失敗した回は当日の参加上限に数え、同じチーム・セッション番号・トピックで再調整する。再収録の成功時に1件として計上する。
+The admin records each session's result as 「完了」 (Completed) or 「再収録」 (Re-record), with an optional memo. Only completed sessions count toward the target and net recording time. Failed sessions count toward that day's attendance limit and are rescheduled with the same team, session number, and topic. A re-recording counts as one session when it succeeds.
 
-| 画面 | 対象 | 主な機能 |
+| Screen | Users | Main features |
 | --- | --- | --- |
-| ダッシュボード | 全員 | 録音一覧、進捗、自分の確定予定 |
-| 参加可能日時 | 全員 | 空き時間の登録・変更・削除、確定枠への影響の警告 |
-| 録音詳細 | 全員 | 基本情報、参加者、候補日時、確定日時 |
-| 管理者カレンダー | 管理者 | 全員の空き時間、立ち会い担当、日程案の確認 |
-| 予約・プロジェクト管理 | 管理者 | チーム編成、録音の作成・編集・確定・変更・キャンセル・中止、権限管理 |
-| トピック・結果管理 | 管理者 | 事前割り当て、録音結果、メモ、再収録の管理 |
+| Dashboard | Everyone | Recording list, progress, own confirmed schedule |
+| Availability | Everyone | Register, change, and delete free time; warnings about impact on confirmed slots |
+| Recording details | Everyone | Basic info, participants, candidate times, confirmed time |
+| Admin calendar | Admins | Everyone's availability, attending admins, schedule proposals |
+| Booking and project management | Admins | Team composition; create, edit, confirm, change, cancel, and call off recordings; permission management |
+| Topic and result management | Admins | Pre-assignment, recording results, memos, re-recording management |
 
-管理者ダッシュボードには全体進捗率、総録音時間、確定済み・未実施件数、日程未確定件数、再収録待ち件数、話者別録音時間、チーム別進捗、直近の録音予定、空き時間の未入力者、承認待ちの日程案を表示する。再収録待ちは日程未確定の内数とする。
+The admin dashboard shows overall progress, total recording time, confirmed-but-not-recorded count, Unscheduled count, awaiting-re-recording count, recording time per speaker, progress per team, upcoming recordings, people without availability, and schedule proposals awaiting approval. Awaiting re-recording is a subset of Unscheduled.
 
-## 通知と運用環境
+## Notifications and operating environment
 
-初回公開ではアプリ上で最新の日程を確認する。メール配信、ICS 添付、定期リマインダーの設定は不要。Slack への自動通知は今後の検討事項とする。
+In the initial release, users check the latest schedule in the app. Email delivery, ICS attachments, and scheduled reminders are not required. Automatic Slack notifications are a future consideration.
 
-- アプリは Next.js（App Router）、TypeScript、Tailwind CSS、Auth.js（Google OAuth）を使用する。
-- データは Prisma 経由で PostgreSQL に保存する。テストには Vitest を使用する。
-- 本番では開発者の Mac を停止しても利用できることを要件とする。Vercel と Neon を使用する構成は [24時間運用の設計](docs/deployment.md) を参照。
+- The app uses Next.js (App Router), TypeScript, Tailwind CSS, and Auth.js (Google OAuth).
+- Data is stored in PostgreSQL via Prisma. Tests use Vitest.
+- In production, the app must remain available even when the developer's Mac is off. See the [design for 24-hour operation](docs/deployment.md) for the Vercel and Neon setup.
 
-[Google Auth 画面](https://console.cloud.google.com/auth/audience?project=schedule-manager-517413)
+[Google Auth console](https://console.cloud.google.com/auth/audience?project=schedule-manager-517413)
