@@ -119,6 +119,35 @@ it.skipIf(
       JSON.stringify(await getRecordingDetailWithCandidates(id)),
     ).not.toContain("Private topic");
     expect((await book(body({ startAt: at(0) }), ctx)).status).toBe(200);
+    // Two admins saw revision 1. The first move succeeds; the second screen
+    // still shows CONFIRMED but an old revision, so it cannot overwrite it.
+    const move = (minutes: number, expectedSequence: number) =>
+      book(
+        body({
+          startAt: at(minutes),
+          expectedStatus: "CONFIRMED",
+          expectedSequence,
+        }),
+        ctx,
+      );
+    expect((await move(5, 1)).status).toBe(200);
+    const stale = await move(10, 1);
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error).toBe(
+      "別の管理者が日程を変更済みです。画面を更新してください。",
+    );
+    expect(
+      (
+        await cancel(
+          new NextRequest("http://localhost/api", {
+            method: "DELETE",
+            body: JSON.stringify({ expectedSequence: 1 }),
+          }),
+          ctx,
+        )
+      ).status,
+    ).toBe(409);
+    expect((await move(0, 2)).status).toBe(200);
     expect(
       (
         await book(body({ startAt: at(20) }), {
