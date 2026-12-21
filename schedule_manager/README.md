@@ -68,6 +68,16 @@ npm run dev
 
 管理者専用の操作とデータへのアクセスはサーバー側でも権限を確認する。話者として参加する管理者は、その回の立ち会い担当を兼ねられない。
 
+## アノテーターへのログイン
+
+アノテーションツール（human-ai-lab/multitalker-annotator）は、このアプリの Google ログインを使う。Google の認証情報はこのアプリの外に出さない。
+
+1. アノテーターが `GET /annotator/launch?return=<アノテーター>/auth/callback&state=<乱数>` に移動させる。
+2. 未ログインならログイン画面を経由して戻る。ロールがアノテーターか管理者のときだけ、`return` に `?token=…&state=…` を付けて戻す。
+3. トークンは HS256 の JWT で、有効期間は60秒。`sub`（ユーザー ID）・`email`・`name`・`role`・`aud`（アノテーターの公開 URL）・`nonce`（受け取った `state`）・`jti`（毎回異なる ID）を含む。
+
+`return` は環境変数 ANNOTATOR_RETURN_URLS と完全一致したときだけ受け付ける。署名の鍵 ANNOTATOR_AUTH_SECRET は32文字以上の専用の値にし、アノテーター側と共有する。設定がない場合、この機能は 503 を返す。
+
 ## 日程調整の流れ
 
 1. 管理者が録音計画を作成し、各セッションにトピックを割り当てる。
