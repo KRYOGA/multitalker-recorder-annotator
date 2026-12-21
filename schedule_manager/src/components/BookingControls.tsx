@@ -15,6 +15,7 @@ interface BookingControlsProps {
   recordingId: string;
   title: string;
   status: RecordingStatus;
+  calendarSequence: number;
   durationMinutes: number;
   beforeBufferMinutes: number;
   afterBufferMinutes: number;
@@ -37,6 +38,7 @@ export function BookingControls({
   recordingId,
   title,
   status,
+  calendarSequence,
   durationMinutes,
   beforeBufferMinutes,
   afterBufferMinutes,
@@ -85,7 +87,12 @@ export function BookingControls({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // directlyConfirmed still allows the under-12-hour exception.
-        body: JSON.stringify({ startAt, directlyConfirmed, expectedStatus: status }),
+        body: JSON.stringify({
+          startAt,
+          directlyConfirmed,
+          expectedStatus: status,
+          expectedSequence: calendarSequence,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -112,6 +119,8 @@ export function BookingControls({
     try {
       const res = await fetch(`/api/recordings/${recordingId}/booking`, {
         method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedSequence: calendarSequence }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

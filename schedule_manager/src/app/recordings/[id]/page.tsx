@@ -217,6 +217,7 @@ export default async function RecordingDetailPage({
             recordingId={recording.id}
             title={recording.title}
             status={recording.status}
+            calendarSequence={recording.calendarSequence}
             durationMinutes={recording.durationMinutes}
             beforeBufferMinutes={recording.beforeBufferMinutes}
             afterBufferMinutes={recording.afterBufferMinutes}
@@ -284,6 +285,7 @@ export default async function RecordingDetailPage({
           <CandidateList
             recordingId={recording.id}
             recordingStatus={recording.status}
+            calendarSequence={recording.calendarSequence}
             isAdmin={isAdmin}
             commonWindows={commonWindows}
             candidates={candidates}
