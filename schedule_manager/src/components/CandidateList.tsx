@@ -22,6 +22,7 @@ import { CandidateWindow } from "@/lib/scheduling";
 interface CandidateListProps {
   recordingId: string;
   recordingStatus: RecordingStatus;
+  calendarSequence: number;
   isAdmin: boolean;
   commonWindows: CandidateWindow[];
   candidates: AnnotatedCandidateSlot[];
@@ -34,6 +35,7 @@ interface CandidateListProps {
 export function CandidateList({
   recordingId,
   recordingStatus,
+  calendarSequence,
   isAdmin,
   commonWindows,
   candidates,
@@ -90,8 +92,10 @@ export function CandidateList({
         body: JSON.stringify({
           startAt: new Date(slot.recordingStartMs).toISOString(),
           // A stale list must not move a booking another admin has just
-          // confirmed: the API returns 409 when the status has changed.
+          // confirmed or moved: the API returns 409 when the status or the
+          // booking revision has changed.
           expectedStatus: recordingStatus,
+          expectedSequence: calendarSequence,
         }),
       });
       const data = await res.json().catch(() => ({}));

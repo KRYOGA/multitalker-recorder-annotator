@@ -119,6 +119,9 @@ export const confirmBookingSchema = z.object({
   // The status the admin's screen showed. A stale screen gets 409 instead of
   // silently moving a booking another admin has just confirmed or changed.
   expectedStatus: z.enum(["DRAFT", "CONFIRMED", "CANCELLED"]).optional(),
+  // The booking revision (calendarSequence) the screen showed. The status alone
+  // still matches after another admin moves a confirmed booking.
+  expectedSequence: z.number().int().nonnegative().optional(),
   startAt: z
     .string()
     .datetime({ offset: true })
@@ -128,6 +131,11 @@ export const confirmBookingSchema = z.object({
       return !Number.isNaN(d.getTime()) && d.getTime() % (5 * 60 * 1000) === 0;
     }, "開始時刻は5分刻みで指定してください。"),
 });
+
+export const cancelBookingSchema = z
+  .object({ expectedSequence: z.number().int().nonnegative().optional() })
+  .default({});
+
 
 export const recordingStatusSchema = z.object({
   status: z.enum(["DRAFT", "CANCELLED"]),
