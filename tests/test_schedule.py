@@ -120,3 +120,20 @@ class CompatibilityTests(IsolatedAsyncioTestCase):
                 sync = server.schedule.configure(demo / "recordings")
                 self.assertEqual(sync.url, "http://127.0.0.1:3000")
                 self.assertIn(sync.token, (demo / "schedule_manager/.env.development.local").read_text())
+                with self.assertRaises(SystemExit):
+                    init.main()
+
+    def test_init_completes_partial_setup(self):
+        import tools.init_schedule as init
+        with TemporaryDirectory() as directory:
+            demo = Path(directory)
+            (demo / "schedule_manager").mkdir()
+            manager = demo / "schedule_manager/.env.development.local"
+            manager.write_text("RECORDER_API_TOKEN=" + "t" * 64 + "\n")
+            with patch.object(init, "__file__", str(demo / "tools/init_schedule.py")), patch("os.umask"):
+                init.main()
+                self.assertEqual(manager.read_text(), "RECORDER_API_TOKEN=" + "t" * 64 + "\n")
+                self.assertIn("RECORDER_API_TOKEN=" + "t" * 64 + "\n", (demo / ".env.schedule.local").read_text())
+                manager.unlink()
+                init.main()
+                self.assertEqual(manager.read_text(), "RECORDER_API_TOKEN=" + "t" * 64 + "\n")

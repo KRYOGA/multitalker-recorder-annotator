@@ -16,7 +16,7 @@ Mac から日程調整サーバーに予定を問い合わせ、結果を送る�
 
 ```sh
 # 初回のみ。既存設定があれば手動設定の項を参照
-python3 tools/init_schedule.py
+python3 tools/init_schedule.py   # 片方だけ作成済みなら残りを同じトークンで作成する
 cd schedule_manager
 cp -n .env.example .env
 npm ci
