@@ -191,3 +191,30 @@ export const recorderResult = z.object({
   durationSeconds: z.number().int().min(0).max(86400),
   status: z.enum(["completed", "retry"]),
 }).strict();
+
+// --- Annotation assignments (human-ai-lab/multitalker-annotator) ---
+
+export const annotationAssignmentSchema = z.object({
+  recordingId: z.string().min(1).max(100),
+  userId: z.string().min(1).max(100),
+  role: z.enum(["PRIMARY", "SECOND"]),
+  pilotId: z.string().trim().max(100).optional(),
+  tasks: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  dueAt: z.string().datetime({ offset: true }).optional(),
+});
+
+// Counts only: unknown fields (such as transcript text) are refused.
+export const annotationProgressSchema = z
+  .object({
+    status: z.enum(["ASSIGNED", "IN_PROGRESS", "DONE"]),
+    segments: z.number().int().min(0).max(1_000_000),
+    done: z.number().int().min(0).max(1_000_000),
+    minutes: z.number().min(0).max(1_000_000),
+    rev: z.number().int().min(0).max(2_147_483_647),
+  })
+  .strict();
+
+export const annotatorUserIdsSchema = z
+  .string()
+  .transform((s) => [...new Set(s.split(",").map((x) => x.trim()).filter(Boolean))])
+  .pipe(z.array(z.string().max(100)).min(1).max(200));

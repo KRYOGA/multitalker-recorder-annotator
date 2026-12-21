@@ -10,6 +10,11 @@ import { DELETE as remove } from "@/app/api/recordings/[id]/route";
 import { GET as listSessions } from "@/app/api/recorder/sessions/route";
 import { POST as submitResult } from "@/app/api/recorder/sessions/[id]/result/route";
 import { POST as manage } from "@/app/api/admin/plan/route";
+import { POST as assign } from "@/app/api/admin/assignments/route";
+import { DELETE as unassign } from "@/app/api/admin/assignments/[id]/route";
+import { GET as listAssignments } from "@/app/api/annotator/assignments/route";
+import { POST as reportProgress } from "@/app/api/annotator/assignments/[id]/progress/route";
+import { GET as listUsers } from "@/app/api/annotator/users/route";
 import { getRecordingDetailWithCandidates } from "../recording-service";
 import { jstDateTimeToUtc } from "../jst";
 
@@ -25,10 +30,10 @@ function body(payload: object) {
 
 // Run only in a freshly migrated, disposable localhost schema.
 const db = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/db");
-it.skipIf(
-  db.hostname !== "localhost" ||
-    !/^recording_test_[0-9]+$/.test(db.searchParams.get("schema") ?? ""),
-)(
+const disposable =
+  db.hostname === "localhost" &&
+  /^recording_test_[0-9]+$/.test(db.searchParams.get("schema") ?? "");
+it.skipIf(!disposable)(
   "books, retries and completes a session without exposing its topic",
   async () => {
     expect(await prisma.user.count()).toBe(0);
@@ -189,6 +194,89 @@ it.skipIf(
       ).toBe(true);
     } finally {
       clock.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+// Tests in one file run in order; this one creates its own rows, so it does not
+// depend on the test above.
+it.skipIf(!disposable)(
+  "assigns annotators under the annotator's rules and takes progress counts only",
+  async () => {
+    const key = "k".repeat(32);
+    vi.stubEnv("ANNOTATOR_API_TOKEN", key);
+    vi.stubEnv("RECORDER_API_TOKEN", "r".repeat(32));
+    const headers = { Authorization: "Bearer " + key };
+    try {
+      const roles = {
+        S1: "PARTICIPANT", S2: "PARTICIPANT", S3: "ANNOTATOR", S4: "PARTICIPANT",
+        N1: "ANNOTATOR", N2: "ADMIN", P1: "PARTICIPANT",
+      } as const;
+      for (const [id, role] of Object.entries(roles))
+        await prisma.user.create({ data: { id, email: id + "@example.test", name: "Name " + id, role } });
+      await prisma.user.upsert({ where: { id: "X" }, update: {}, create: { id: "X", email: "X@example.test", role: "ADMIN" } });
+      const speakers = ["S1", "S2", "S3", "S4"];
+      const start = jstDateTimeToUtc("2099-02-01", "10:00");
+      const end = new Date(+start + 20 * 60000);
+      await prisma.recording.create({
+        data: {
+          id: "rec", title: "Annotated", durationMinutes: 20, createdById: "X",
+          status: "CONFIRMED", confirmedStartAt: start, confirmedEndAt: end,
+          participants: { create: speakers.map((userId) => ({ userId })) },
+          attempts: { create: { startAt: start, endAt: end, speakerIds: speakers, success: true, memo: "" } },
+        },
+      });
+      const give = (userId: string, role: string) =>
+        assign(body({ recordingId: "rec", userId, role, dueAt: "2099-03-01T00:00:00+09:00" }));
+
+      // S3 is an annotator but spoke in this session; P1 lacks the role.
+      expect((await give("S3", "PRIMARY")).status).toBe(409);
+      expect((await give("P1", "PRIMARY")).status).toBe(409);
+      const primary = await give("N1", "PRIMARY");
+      expect(primary.status).toBe(201);
+      const primaryId = (await primary.json()).assignment.id;
+      expect((await give("N2", "PRIMARY")).status).toBe(409); // role taken
+      expect((await give("N1", "SECOND")).status).toBe(409); // must differ from PRIMARY
+      expect((await give("N2", "SECOND")).status).toBe(201);
+
+      const list = async () => {
+        expect((await listAssignments(new Request("http://localhost/"))).status).toBe(401);
+        const res = await listAssignments(new Request("http://localhost/", { headers }));
+        expect(res.status).toBe(200);
+        return (await res.json()).assignments;
+      };
+      const first = await list();
+      expect(first).toHaveLength(2);
+      expect(first[0]).toEqual({
+        id: primaryId, sessionId: "rec", userId: "N1", role: "PRIMARY",
+        status: "ASSIGNED", dueAt: "2099-02-28T15:00:00.000Z",
+      });
+
+      const users = await listUsers(new Request("http://localhost/?ids=N1,N2,missing", { headers }));
+      expect((await users.json()).users).toEqual(
+        expect.arrayContaining([{ id: "N1", name: "Name N1" }, { id: "N2", name: "Name N2" }]),
+      );
+
+      const send = (id: string, payload: object) =>
+        reportProgress(
+          new Request("http://localhost/", { method: "POST", headers, body: JSON.stringify(payload) }),
+          { params: Promise.resolve({ id }) },
+        );
+      const report = { status: "IN_PROGRESS", segments: 40, done: 12, minutes: 30.5, rev: 3 };
+      expect((await send(primaryId, report)).status).toBe(200);
+      expect((await send(primaryId, { ...report, done: 1, rev: 2 })).status).toBe(200); // late retry
+      expect((await send(primaryId, { ...report, text: "transcript" })).status).toBe(400);
+      expect((await send("missing", report)).status).toBe(404);
+      const stored = await prisma.annotationAssignment.findUniqueOrThrow({ where: { id: primaryId } });
+      expect(stored).toMatchObject({ status: "IN_PROGRESS", segments: 40, done: 12, minutes: 30.5, rev: 3 });
+
+      expect((await unassign(body({}), { params: Promise.resolve({ id: primaryId }) })).status).toBe(200);
+      expect((await list()).find((a: { id: string }) => a.id === primaryId).status).toBe("CANCELLED");
+      expect((await send(primaryId, report)).status).toBe(409);
+      // The role is free again once cancelled.
+      expect((await give("N1", "PRIMARY")).status).toBe(201);
+    } finally {
       vi.unstubAllEnvs();
     }
   },

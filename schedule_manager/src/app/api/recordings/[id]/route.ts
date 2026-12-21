@@ -178,7 +178,12 @@ export async function DELETE(
   }
 
   const result = await prisma.recording.deleteMany({
-    where: { id, status: { not: "CONFIRMED" }, attempts: { none: {} } },
+    where: {
+      id,
+      status: { not: "CONFIRMED" },
+      attempts: { none: {} },
+      annotations: { none: {} },
+    },
   });
   if (!result.count)
     return NextResponse.json(

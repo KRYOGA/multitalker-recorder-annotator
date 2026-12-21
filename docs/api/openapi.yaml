@@ -5,6 +5,85 @@ info:
 security:
   - recorder: []
 paths:
+  /api/annotator/assignments:
+    get:
+      operationId: listAssignments
+      summary: All annotation assignments, for the annotator (it ignores CANCELLED ones)
+      security:
+        - annotator: []
+      responses:
+        '200':
+          description: Assignments in creation order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [assignments]
+                properties:
+                  assignments:
+                    type: array
+                    items: { $ref: '#/components/schemas/Assignment' }
+        '401': { description: Invalid or missing annotator credential }
+  /api/annotator/assignments/{id}/progress:
+    post:
+      operationId: reportProgress
+      summary: Report an assignment's progress (counts only, never transcript text)
+      security:
+        - annotator: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Progress' }
+      responses:
+        '200':
+          description: Stored, or ignored because a newer revision is already stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        '400': { description: Invalid payload, including unknown fields }
+        '401': { description: Invalid or missing annotator credential }
+        '404': { description: No such assignment }
+        '409': { description: The assignment was cancelled }
+  /api/annotator/users:
+    get:
+      operationId: listUsers
+      summary: Display names for the given user ids (never email addresses)
+      security:
+        - annotator: []
+      parameters:
+        - in: query
+          name: ids
+          required: true
+          description: Comma-separated user ids, at most 200
+          schema: { type: string }
+      responses:
+        '200':
+          description: The users that exist; unknown ids are left out
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+        '400': { description: Invalid ids }
+        '401': { description: Invalid or missing annotator credential }
   /api/recorder/sessions:
     get:
       operationId: listSessions
@@ -62,6 +141,10 @@ components:
     recorder:
       type: http
       scheme: bearer
+    annotator:
+      type: http
+      scheme: bearer
+      description: ANNOTATOR_API_TOKEN, never the recorder's token
   schemas:
     Version:
       type: string
@@ -85,6 +168,28 @@ components:
           items: { type: string, nullable: true }
         topicId: { type: string, description: Topic primary key equals sessionId }
         version: { $ref: '#/components/schemas/Version' }
+    Assignment:
+      type: object
+      required: [id, sessionId, userId, role, status]
+      properties:
+        id: { type: string }
+        sessionId: { type: string, description: The recording id; the recorder writes it to session.json as schedule.sessionId }
+        userId: { type: string }
+        role: { type: string, enum: [PRIMARY, SECOND] }
+        status: { type: string, enum: [ASSIGNED, IN_PROGRESS, DONE, CANCELLED] }
+        pilotId: { type: string }
+        tasks: { type: array, items: { type: string } }
+        dueAt: { type: string, format: date-time }
+    Progress:
+      type: object
+      additionalProperties: false
+      required: [status, segments, done, minutes, rev]
+      properties:
+        status: { type: string, enum: [ASSIGNED, IN_PROGRESS, DONE] }
+        segments: { type: integer, minimum: 0 }
+        done: { type: integer, minimum: 0, description: Segments with text }
+        minutes: { type: number, minimum: 0 }
+        rev: { type: integer, minimum: 0, description: A report with a lower rev than the stored one is ignored }
     Result:
       type: object
       additionalProperties: false

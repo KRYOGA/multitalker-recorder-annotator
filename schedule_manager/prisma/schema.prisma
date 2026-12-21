@@ -36,6 +36,8 @@ model User {
   recordingParticipants RecordingParticipant[]
   createdRecordings     Recording[]            @relation("CreatedRecordings")
   teamMemberships       TeamMember[]
+  annotationAssignments AnnotationAssignment[] @relation("AssignedAnnotations")
+  createdAssignments    AnnotationAssignment[] @relation("CreatedAssignments")
 }
 
 model Account {
@@ -116,6 +118,7 @@ model Recording {
   notifications NotificationLog[]
   topic         Topic?
   attempts      Attempt[]
+  annotations   AnnotationAssignment[]
   supervisorIds String[]               @default([])
 
   @@unique([teamId, sessionNumber])
@@ -218,4 +221,44 @@ model Attempt {
   bookingVersion   String?
 
   @@unique([recordingId, startAt])
+}
+
+enum AnnotationRole {
+  PRIMARY
+  SECOND
+}
+
+enum AnnotationStatus {
+  ASSIGNED
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+// Who annotates which recorded session, for the annotator
+// (human-ai-lab/multitalker-annotator). Progress holds counts only, never text.
+model AnnotationAssignment {
+  id          String           @id @default(cuid())
+  recordingId String
+  userId      String
+  role        AnnotationRole
+  status      AnnotationStatus @default(ASSIGNED)
+  pilotId     String?
+  tasks       String[]         @default([])
+  dueAt       DateTime?
+  segments    Int              @default(0)
+  done        Int              @default(0)
+  minutes     Float            @default(0)
+  rev         Int              @default(0)
+  progressAt  DateTime?
+  createdById String
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  recording Recording @relation(fields: [recordingId], references: [id], onDelete: Restrict)
+  user      User      @relation("AssignedAnnotations", fields: [userId], references: [id], onDelete: Restrict)
+  createdBy User      @relation("CreatedAssignments", fields: [createdById], references: [id])
+
+  @@index([recordingId])
+  @@index([userId])
 }

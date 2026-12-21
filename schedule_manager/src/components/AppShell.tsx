@@ -21,7 +21,8 @@ export type AppActivePath =
   | "/admin/teams"
   | "/admin/bookings"
   | "/admin/calendar"
-  | "/admin/notifications";
+  | "/admin/notifications"
+  | "/admin/assignments";
 
 interface AppShellProps {
   user: SessionUser;
@@ -47,7 +48,8 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
     activePath === "/admin/teams" ||
     activePath === "/admin/bookings" ||
     activePath === "/admin/calendar" ||
-    activePath === "/admin/notifications";
+    activePath === "/admin/notifications" ||
+    activePath === "/admin/assignments";
 
   return (
     <div className="min-h-screen pb-20 sm:pb-8">

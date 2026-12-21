@@ -2,6 +2,7 @@ import {
   Bell,
   CalendarCheck,
   CalendarRange,
+  PenLine,
   ShieldCheck,
   UsersRound,
 } from "lucide-react";
@@ -16,6 +17,7 @@ export function AdminSubNav({
     | "bookings"
     | "calendar"
     | "notifications"
+    | "assignments"
     | "users";
 }) {
   const links = [
@@ -48,6 +50,12 @@ export function AdminSubNav({
       href: "/admin/notifications",
       label: "通知ログ",
       icon: Bell,
+    },
+    {
+      key: "assignments" as const,
+      href: "/admin/assignments",
+      label: "アノテーション",
+      icon: PenLine,
     },
     {
       key: "users" as const,
