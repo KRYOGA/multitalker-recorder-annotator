@@ -1,107 +1,107 @@
-# Recording の日程調整と録音の流れ
+# Recording scheduling and recording workflow
 
-7名の話者で固定チームを7組作り、各チームが12セッションずつ録音する。目標は **全84セッションの完了と、正味28時間の音声収集**。最低目標の26時間を上回る計画である。
+Seven speakers form seven fixed teams, and each team records 12 sessions. The goal is **to complete all 84 sessions and collect 28 hours of net audio**. This plan exceeds the minimum target of 26 hours.
 
-この文書は今回の研究で目指す運用をまとめたもので、実装済みの機能一覧ではない。機能要件は [README](../README.md)、公開方法は [本番環境の構成案](deployment.md) を参照。
+This document describes the operation this study aims for; it is not a list of implemented features. See the [README](../README.md) for functional requirements and the [production setup plan](deployment.md) for how the app is published.
 
-## 1. 利用の流れ
+## 1. Overall flow
 
-| 段階 | 担当 | 操作と結果 |
+| Stage | Who | Action and result |
 | --- | --- | --- |
-| 計画 | 管理者 | プロジェクトの録音対象期間を指定し、話者、チーム、トピックを登録する。 |
-| 予定入力 | 話者・立ち会い管理者 | カレンダーに参加可能な時間帯を登録する。 |
-| 日程提案 | システム | 録音計画の表示・更新時に最新の予定を読み込み、確定済みの予約を維持して未確定分を再計算する。 |
-| 確定 | 管理者 | 提案された日時、話者、立ち会い担当を確認し、実施できる日程を承認する。 |
-| 録音 | 話者4名・立ち会い管理者 | 確定した日時に集合し、1セッションにつき20分録音する。 |
-| 結果登録 | 管理者 | 各セッションの結果と任意のメモを記録する。再収録が必要な分は再調整する。 |
+| Planning | Admin | Sets the project's recording period and registers speakers, teams, and topics. |
+| Availability input | Speakers and attending admins | Register the time slots they are available in the calendar. |
+| Schedule proposal | System | Each time the recording plan is shown or refreshed, loads the latest availability, keeps confirmed bookings, and recalculates the unconfirmed sessions. |
+| Confirmation | Admin | Reviews the proposed date/time, speakers, and attending admin, and approves the schedules that can go ahead. |
+| Recording | 4 speakers and the attending admin | Meet at the confirmed time and record 20 minutes per session. |
+| Result entry | Admin | Records the result of each session and an optional memo. Sessions that need re-recording are rescheduled. |
 
-## 2. 録音計画とトピック
+## 2. Recording plan and topics
 
-計画はプロジェクト単位で管理する。今回は1プロジェクトを対象とし、複数プロジェクト間の予定共有や競合調整は扱わない。
+Plans are managed per project. This study covers a single project; sharing availability or resolving conflicts across multiple projects is out of scope.
 
 <details>
-<summary>固定チームの構成と話者別の負担</summary>
+<summary>Fixed team composition and per-speaker load</summary>
 <description>
 
-管理者が次の7チームを手動登録する。実施順は自由で、他チームの進捗を待たずに各チーム12回まで進められる。
+The admin registers the following seven teams manually. Teams can record in any order, and each team can proceed up to 12 sessions without waiting for other teams.
 
-| チーム名 | 参加話者（4名） | チームごとのセッション数 | チームごとの総音声時間 |
+| Team | Speakers (4) | Sessions per team | Total audio per team |
 | :--- | :--- | :--- | :--- |
-| **チーム 1** | A, B, C, D | 12 | 4.0時間（240分） |
-| **チーム 2** | A, B, E, F | 12 | 4.0時間（240分） |
-| **チーム 3** | A, C, E, G | 12 | 4.0時間（240分） |
-| **チーム 4** | A, D, F, G | 12 | 4.0時間（240分） |
-| **チーム 5** | B, C, F, G | 12 | 4.0時間（240分） |
-| **チーム 6** | B, D, E, G | 12 | 4.0時間（240分） |
-| **チーム 7** | C, D, E, F | 12 | 4.0時間（240分） |
+| **Team 1** | A, B, C, D | 12 | 4.0 hours (240 min) |
+| **Team 2** | A, B, E, F | 12 | 4.0 hours (240 min) |
+| **Team 3** | A, C, E, G | 12 | 4.0 hours (240 min) |
+| **Team 4** | A, D, F, G | 12 | 4.0 hours (240 min) |
+| **Team 5** | B, C, F, G | 12 | 4.0 hours (240 min) |
+| **Team 6** | B, D, E, G | 12 | 4.0 hours (240 min) |
+| **Team 7** | C, D, E, F | 12 | 4.0 hours (240 min) |
 
-各話者は4チームに所属し、どの話者ペアも2チームで一緒になる。話者1人の目標は48セッション、48トピック、正味16時間。再収録が発生すると実際の参加回数は増える。
-
-</description>
-</details>
-
-管理者は [事前割り当て表](topics.md) に沿って、チームとセッション番号の組み合わせごとにトピック名と説明をアプリに登録する。全84件に異なるトピックを割り当て、日程変更や再収録でも同じ割り当てを保つ。
-
-トピック名と説明は管理者のみ閲覧できる。参加者向け画面・API・通知には含めない。ファシリテーターの説明は運営側で行い、アプリでは担当を割り当てない。
-
-## 3. 参加可能日時とマッチング
-
-話者と立ち会い管理者は、対象期間中の空き時間を日本時間（Asia/Tokyo）で登録する。開始・終了は10分刻み、1枠は20分以上とする。登録できるのは同じ日の09:00〜22:00に限り、22:00〜翌9:00の深夜帯や日をまたぐ枠は録音の対象外とする。複数枠を登録でき、所属チームごとに入力し直す必要はない。
-
-<details>
-<summary>録音候補が成立する条件</summary>
-<description>
-
-- 固定チームの4名全員と、その4名以外の管理者が常に1名以上立ち会えること。話者が管理者権限を持っていても、その回の立ち会い担当は兼任できない。管理者の交代は可能。
-- 録音開始は5分刻み。1セッションだけでも集合できる。準備と片付けは日程計算に含めない。
-- 同時録音は禁止する。チームを切り替える場合も、セッション間に最低5分の休憩を確保する。
-- 話者ごとに全チームを通算し、1日最大6セッションとする。実施して失敗した回も含め、当日の実施済み・確定済み・提案分を重複なく数える。
-- 各チームの目標12件から完了分と確定済み分を除き、同じセッションを複数の枠に割り当てない。
-
-例として、13:00から6回連続で録音すると、正味120分に休憩5回分の25分を加えて15:25に終了する。空き時間の登録は10分刻みなので、13:00からなら15:30までの枠が必要になる。
+Each speaker belongs to four teams, and every pair of speakers shares two teams. Each speaker's target is 48 sessions, 48 topics, and 16 hours of net audio. Re-recordings increase the actual number of sessions attended.
 
 </description>
 </details>
 
-### 日程案の優先順位
+Following the [pre-assignment table](topics.md), the admin registers a topic name and description in the app for each combination of team and session number. All 84 sessions get distinct topics, and the same assignment is kept through schedule changes and re-recordings.
 
-全チームをまとめて比較し、上位の条件が同じ場合に次の条件を使う。
+Topic names and descriptions are visible to admins only. They are not included in participant-facing screens, APIs, or notifications. Facilitator explanations are handled by the organizers; the app does not assign a facilitator.
 
-1. 録音できる総セッション数を最大にする。
-2. 話者の集合回数を最小にする。同日に間隔を空けた参加も許容し、各話者の参加日数の合計を集合回数とする。
-3. 最後の録音をできるだけ早く終える。
-4. セッション間の余分な待機時間を短くする。
+## 3. Availability and matching
 
-## 4. 日程の確定・変更・キャンセル
-
-**原則として録音開始の12時間前までに管理者が確定する。** 自動提案では開始まで12時間未満の枠を除外する。承認時に期限を過ぎていた場合も、参加者全員に直接確認した管理者は例外として手動確定できる。立ち会い、重複禁止、休憩、1日の上限は引き続き守る。
-
-参加者は確定後も空き時間を編集できる。変更により確定枠をカバーできなくなった場合、アプリは警告を表示して管理者への直接連絡を促す。予約は自動で取り消さない。管理者が変更するか、キャンセルして再調整に戻す。Slack への自動通知は今後の検討事項とする。
-
-## 5. 録音結果と再収録
-
-管理者がセッションごとに「完了」または「再収録」を記録する。各回に任意のメモ欄を設け、機材の不調や次回の注意点などを残せるようにする。時刻を過ぎただけでは完了にしない。
-
-**例**　同じチームが1日に6回録音し、3回目だけ失敗した場合、進捗は5件増える。話者4名は当日の上限に達しているため、3回目は翌日以降に同じチーム・同じトピックで再収録する。成功時に1件を加算する。
-
-## 6. 管理者ダッシュボード
+Speakers and attending admins register their free time within the target period in Japan time (Asia/Tokyo). Start and end times are in 10-minute steps, and each slot must be at least 20 minutes long. Only slots between 09:00 and 22:00 on the same day can be registered; late-night hours (22:00 to 09:00 the next day) and slots that cross midnight are excluded from recording. Multiple slots can be registered, and there is no need to enter them again for each team.
 
 <details>
-<summary>進捗・日程・調整状況の10項目</summary>
+<summary>Conditions for a recording candidate</summary>
 <description>
 
-| 表示項目 | 表示例・集計方法 |
+- All four speakers of the fixed team, plus at least one admin other than those four, must be available at all times. Even if a speaker has admin rights, they cannot also serve as the attending admin for that session. Admins may take turns.
+- Recordings start in 5-minute steps. A single session is enough for a meetup. Setup and cleanup are not included in scheduling.
+- Simultaneous recordings are not allowed. Even when switching teams, keep a break of at least 5 minutes between sessions.
+- Each speaker may record at most 6 sessions per day across all teams. Count the day's completed, confirmed, and proposed sessions without duplicates, including sessions that were held but failed.
+- From each team's target of 12, exclude completed and confirmed sessions, and do not assign the same session to more than one slot.
+
+For example, six consecutive recordings starting at 13:00 take 120 minutes of net recording plus 25 minutes for five breaks, ending at 15:25. Since availability is registered in 10-minute steps, a slot from 13:00 to 15:30 is required.
+
+</description>
+</details>
+
+### Schedule priority
+
+All teams are compared together. When the higher-priority criteria are equal, the next criterion is used.
+
+1. Maximize the total number of sessions that can be recorded.
+2. Minimize the number of speaker meetups. Attending on the same day with a gap in between is allowed; the number of meetups is the sum of each speaker's attendance days.
+3. Finish the last recording as early as possible.
+4. Shorten unnecessary waiting time between sessions.
+
+## 4. Confirming, changing, and canceling schedules
+
+**As a rule, an admin confirms a schedule at least 12 hours before the recording starts.** Automatic proposals exclude slots that start less than 12 hours ahead. If the deadline has passed at approval time, an admin who has checked directly with all participants may still confirm manually as an exception. Attendance, no-overlap, break, and daily-limit rules still apply.
+
+Participants can edit their availability after confirmation. If a change means a confirmed slot is no longer covered, the app shows a warning and prompts them to contact an admin directly. Bookings are never canceled automatically; an admin either changes the booking or cancels it and returns it to rescheduling. Automatic Slack notifications are a future consideration.
+
+## 5. Recording results and re-recording
+
+For each session, an admin records either 「完了」 (Completed) or 「再収録」 (Re-record). Each session has an optional memo field for notes such as equipment problems or points to watch next time. A session is not marked complete just because its time has passed.
+
+**Example:** If the same team records six times in one day and only the third fails, progress increases by 5. Since all four speakers have reached the daily limit, the third session is re-recorded on a later day with the same team and the same topic. One session is added when it succeeds.
+
+## 6. Admin dashboard
+
+<details>
+<summary>Ten items for progress, schedule, and coordination status</summary>
+<description>
+
+| Item | Example / how it is counted |
 | --- | --- |
-| 全体の進捗率 | 完了42件 / 84件（50%） |
-| 総録音時間 | 完了42件 × 20分 ＝ 14時間 / 28時間 |
-| 確定済み・未実施 | 12件。再収録の日程を確定した分も含む |
-| 日程未確定 | 30件。管理者の承認前の候補も含む |
-| 再収録待ち | 日程未確定30件のうち3件。全体の件数には重ねて加算しない |
-| 話者別の録音時間 | 各話者が完了したセッション数 × 20分。目標は各16時間 |
-| チーム別の進捗 | 各チームの完了件数 / 12件 |
-| 直近の録音予定 | 確定日時、チーム、立ち会い管理者 |
-| 参加可能日時の未入力者 | 対象期間に空き時間を登録していない人の一覧 |
-| マッチング候補 | 管理者の承認を待つ日程案 |
+| Overall progress | 42 of 84 completed (50%) |
+| Total recording time | 42 completed × 20 min = 14 hours / 28 hours |
+| Confirmed, not yet recorded | 12 sessions, including confirmed re-recordings |
+| Unscheduled | 30 sessions, including candidates awaiting admin approval |
+| Awaiting re-recording | 3 of the 30 unscheduled sessions; not added to the totals again |
+| Recording time per speaker | Sessions completed by each speaker × 20 min. Target is 16 hours each |
+| Progress per team | Completed sessions per team / 12 |
+| Upcoming recordings | Confirmed date/time, team, attending admin |
+| People without availability | List of people who have not registered free time in the target period |
+| Matching candidates | Proposed schedules awaiting admin approval |
 
 </description>
 </details>
