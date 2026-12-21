@@ -146,11 +146,130 @@ function preflight() {
   return issues;
 }
 
+let bookings = [], loadedDay, lastTake, assignmentKey;
+const jst = (date) => new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "short",
+}).format(new Date(date));
+$("scheduleDay").value = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+
+async function localSchedule(path, method = "GET") {
+  const res = await fetch("/schedule/" + path, {
+    method, headers: { "X-Control-Key": $("controlKey").value },
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.detail || "Schedule unavailable");
+  return body;
+}
+
+function resetSchedule() {
+  bookings = [];
+  $("booking").replaceChildren(new Option("Manual recording", ""));
+  $("scheduleInfo").textContent = "";
+  $("results").replaceChildren();
+  updateAssignments();
+}
+$("scheduleDay").onchange = $("controlKey").oninput = resetSchedule;
+
+function chosenBooking() {
+  return bookings.find(b => b.version === $("booking").value);
+}
+function updateAssignments() {
+  const row = chosenBooking();
+  const labels = (state?.devices || []).filter(d => d.online && d.armed && isSpk(d.label))
+    .map(d => d.label).sort();
+  const signature = JSON.stringify([row?.version, labels]);
+  if (signature === assignmentKey) return;
+  assignmentKey = signature;
+  $("assignments").replaceChildren();
+  $("name").readOnly = !!row;
+  if (!row) {
+    if ($("name").dataset.scheduled) $("name").value = "";
+    delete $("name").dataset.scheduled;
+    return;
+  }
+  $("name").dataset.scheduled = "1";
+  $("name").value = row.team + " #" + row.sessionNumber;
+  if (labels.length !== row.participants.length) {
+    $("assignments").textContent = "Arm " + row.participants.length + " speaker devices and check their labels.";
+    return;
+  }
+  labels.forEach((label, index) => {
+    const line = document.createElement("label");
+    line.className = "row";
+    line.textContent = label;
+    const select = document.createElement("select");
+    select.className = "grow";
+    row.participants.forEach((id, i) => select.add(new Option(row.participantNames[i] || id, id)));
+    select.selectedIndex = index;
+    line.append(select);
+    $("assignments").append(line);
+  });
+}
+$("booking").onchange = updateAssignments;
+
+async function showResults() {
+  try {
+    const items = await localSchedule("results");
+    $("results").replaceChildren();
+    for (const item of items) {
+      const {recordingId, durationSeconds, status} = item.body;
+      const line = document.createElement("p");
+      line.style.overflowWrap = "anywhere";
+      line.textContent = [recordingId, fmt(durationSeconds), status, item.state,
+        item.state === "pending" && item.error, item.state === "conflict" && "Check admin plan"].filter(Boolean).join(" · ");
+      if (item.state === "review") {
+        for (const choice of ["completed", "retry"]) {
+          const button = document.createElement("button");
+          button.textContent = choice === "completed" ? "Complete" : "Re-record";
+          button.disabled = choice === "completed" && item.incomplete;
+          button.onclick = async () => {
+            if (!confirm(recordingId + " — submit as " + choice + "?")) return;
+            try {
+              await localSchedule("results/" + recordingId + "/" + choice, "POST");
+              await showResults();
+            } catch (e) { alert(e.message); }
+          };
+          line.append(" ", button);
+        }
+      }
+      $("results").append(line);
+    }
+  } catch (e) { $("results").textContent = e.message; }
+}
+$("loadSchedule").onclick = async () => {
+  resetSchedule();
+  loadedDay = $("scheduleDay").value;
+  $("loadSchedule").disabled = true;
+  $("scheduleInfo").textContent = "Loading…";
+  showResults();
+  try {
+    const response = await localSchedule("sessions?day=" + loadedDay);
+    if (loadedDay !== $("scheduleDay").value) return;
+    bookings = response.sessions;
+    $("scheduleInfo").textContent = (response.cached ? "Offline · check cached bookings from " : "Updated ") +
+      jst(response.fetchedAt) + " · " + bookings.length + " sessions";
+    for (const b of bookings) $("booking").add(new Option(
+      jst(b.startTime) + " · " + b.team + " #" + b.sessionNumber + " · " + b.durationMinutes + " min", b.version));
+  } catch (e) { $("scheduleInfo").textContent = e.message; }
+  finally { $("loadSchedule").disabled = false; }
+};
+setInterval(() => {
+  if ($("schedule").open && $("controlKey").value && !state?.session) showResults();
+}, 15000);
+
 function startSession() {
+  const booking = chosenBooking();
+  let selection;
+  if (booking) {
+    const participants = Array.from($("assignments").querySelectorAll("select"), s => s.value);
+    if (new Set(participants).size !== booking.participants.length) return alert("Assign each speaker once.");
+    if (!confirm(jst(booking.startTime) + " JST · " + $("name").value + " — speaker assignments checked?")) return;
+    selection = { day: loadedDay, version: booking.version, participants, key: $("controlKey").value };
+  }
   const issues = preflight();
   if (issues.length && !confirm(`Problems:\n• ${issues.join("\n• ")}\n\nStart anyway?`)) return;
   playChirp("start", () => send({ type: "chirp", label: "start", server_ms: clock.serverNow() }));
-  send({ type: "start", mode, name: $("name").value, notes: $("notes").value,
+  send({ type: "start", selection, mode, name: $("name").value, notes: $("notes").value,
          ai: { scenario: aiScen, agent: aiScen === "api" ? ($("aiProvider").selectedOptions[0]?.textContent || "") : $("aiAgent").value,
                provider: $("aiProvider").value } });
 }
@@ -373,6 +492,15 @@ function render() {
   $("conn").className = `dot ${ws.readyState === 1 ? "ok" : "bad"}`;
 
   const s = state.session;
+  $("schedule").hidden = !state.scheduleEnabled || !!s;
+  if (state.scheduleEnabled && !s) {
+    if (lastTake !== state.last_session && $("controlKey").value) {
+      $("booking").value = "";
+      showResults();
+    }
+    lastTake = state.last_session;
+    updateAssignments();
+  }
   const recording = s?.state === "recording";
   const stopping = s?.state === "stopping";
   const devs = state.devices;
@@ -384,6 +512,7 @@ function render() {
   if (recording) {
     const now = clock.serverNow() ?? state.server_ms;
     hero.textContent = `● ${fmt((now - s.started_at) / 1000)}`; hero.className = "rec";
+    if (s.minutes) hero.textContent += " / " + fmt(s.minutes * 60);
     sub.textContent = `${s.members.length} ${s.members.length === 1 ? "device" : "devices"}`;
   } else if (stopping) {
     hero.textContent = "Saving…"; hero.className = "";
