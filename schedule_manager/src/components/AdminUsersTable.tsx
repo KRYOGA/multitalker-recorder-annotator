@@ -1,7 +1,7 @@
 "use client";
 
 import { UserRole } from "@prisma/client";
-import { Shield, User } from "lucide-react";
+import { PenLine, Shield, User } from "lucide-react";
 import { useState } from "react";
 
 export interface AdminUserRow {
@@ -26,12 +26,8 @@ export function AdminUsersTable({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleToggleRole = async (target: AdminUserRow) => {
-    const nextRole =
-      target.role === UserRole.ADMIN
-        ? UserRole.PARTICIPANT
-        : UserRole.ADMIN;
-
+  const handleChangeRole = async (target: AdminUserRow, nextRole: UserRole) => {
+    if (nextRole === target.role) return;
     setBusyId(target.id);
     setErrorMsg(null);
     try {
@@ -118,6 +114,11 @@ export function AdminUsersTable({
                         管理者
                         {u.isEnvAdmin && " (初期)"}
                       </span>
+                    ) : u.role === UserRole.ANNOTATOR ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                        <PenLine className="h-3 w-3" />
+                        アノテーター
+                      </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                         <User className="h-3 w-3" />
@@ -135,27 +136,24 @@ export function AdminUsersTable({
                   </td>
 
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
+                    <select
+                      aria-label="ロール"
+                      value={u.role}
                       disabled={locked || busyId === u.id}
-                      onClick={() => handleToggleRole(u)}
+                      onChange={(e) =>
+                        handleChangeRole(u, e.target.value as UserRole)
+                      }
                       title={
                         locked
                           ? "自分自身および環境変数指定の初期管理者は解除できません"
                           : undefined
                       }
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                        u.role === UserRole.ADMIN
-                          ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                          : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                      }`}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      {busyId === u.id
-                        ? "更新中..."
-                        : u.role === UserRole.ADMIN
-                          ? "参加者に変更"
-                          : "管理者に昇格"}
-                    </button>
+                      <option value={UserRole.PARTICIPANT}>参加者</option>
+                      <option value={UserRole.ANNOTATOR}>アノテーター</option>
+                      <option value={UserRole.ADMIN}>管理者</option>
+                    </select>
                   </td>
                 </tr>
               );

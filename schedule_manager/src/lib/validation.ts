@@ -110,7 +110,7 @@ export const recordingPayloadSchema = z
   });
 
 export const updateUserRoleSchema = z.object({
-  role: z.enum(["PARTICIPANT", "ADMIN"]),
+  role: z.enum(["PARTICIPANT", "ADMIN", "ANNOTATOR"]),
 });
 
 export const confirmBookingSchema = z.object({
