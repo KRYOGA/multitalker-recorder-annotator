@@ -1,12 +1,12 @@
-## 変更内容
+## Changes
 
-## 検証
+## Verification
 
-- [ ] `recording-check` が成功した
-- [ ] 日程・権限・トピックの公開範囲に影響する変更を確認した
+- [ ] `recording-check` passed
+- [ ] Checked changes affecting schedules, permissions, or topic visibility
 
-## 本番反映時（dev → main）
+## Production release (dev → main)
 
-- [ ] dev の Preview でログインと予約操作を確認した
-- [ ] DB 変更は旧アプリと互換性があり、復元手順を確認した
-- [ ] 管理者本人が本番反映の可否を判断した
+- [ ] Checked login and booking operations on the dev Preview
+- [ ] DB changes are compatible with the previous app, and the restore procedure was checked
+- [ ] The admin personally decided whether to release to production

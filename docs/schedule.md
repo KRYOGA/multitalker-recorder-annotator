@@ -1,22 +1,22 @@
-# 日程調整アプリと録音サーバーの連携
+# Integrating the Scheduler App with the Recording Server
 
-収録予定を管理する Web アプリと、収録室で音声を保存する録音サーバーを同じリポジトリで管理する。各アプリは単独でも動作する。
+The web app that manages recording schedules and the recording server that stores audio in the recording room live in the same repository. Each app also works on its own.
 
-| ディレクトリ | 実行環境 | 役割 |
+| Directory | Runtime | Role |
 | --- | --- | --- |
-| [リポジトリ直下](../README.md) | 収録用 Mac、Python 3.13、FastAPI | 端末の制御、録音、アノテーション |
-| [schedule_manager/](../schedule_manager/README.md) | Node.js 22、Next.js、PostgreSQL 16 | 予定、予約、管理者による結果確認 |
-| [docs/api/](api/openapi.yaml) | OpenAPI 3.0 | サーバー間の通信仕様 |
+| [Repository root](../README.md) | Recording Mac, Python 3.13, FastAPI | Device control, recording, annotation |
+| [schedule_manager/](../schedule_manager/README.md) | Node.js 22, Next.js, PostgreSQL 16 | Schedules, bookings, result review by admins |
+| [docs/api/](api/openapi.yaml) | OpenAPI 3.0 | Server-to-server API specification |
 
-Mac から日程調整サーバーに予定を問い合わせ、結果を送る。音声、映像、文字起こしは Mac に保存する。Mac へのインターネットからの着信は不要。
+The Mac queries the scheduler server for schedules and sends results back. Audio, video, and transcripts stay on the Mac. The Mac needs no inbound connections from the internet.
 
-## ローカルで両方を起動する
+## Running both locally
 
-録音だけを行う場合は従来どおりルートで `python server.py` を実行できる。以下は連携を使う場合のみリポジトリ直下から実行する。既存の環境では設定ファイルを上書きしない。
+For recording only, run `python server.py` at the root as before. Run the following from the repository root only when using the integration. In an existing environment, do not overwrite config files.
 
 ```sh
-# 初回のみ。既存設定があれば手動設定の項を参照
-python3 tools/init_schedule.py   # 片方だけ作成済みなら残りを同じトークンで作成する
+# First time only. If config already exists, see Manual configuration
+python3 tools/init_schedule.py   # If only one file exists, creates the other with the same token
 cd schedule_manager
 cp -n .env.example .env
 npm ci
@@ -24,18 +24,18 @@ docker compose up -d --wait
 npm run db:generate
 ```
 
-`schedule_manager/.env` の DATABASE_URL がローカルの DB を指すことを確認する。
-AUTH_SECRET、Google OAuth の ID とシークレット、ADMIN_EMAILS を設定する。
-ローカルの Google コールバック URI は `http://localhost:3000/api/auth/callback/google`。
-既存の収録データがある場合は DB をバックアップしてから適用する。
+Check that DATABASE_URL in `schedule_manager/.env` points to the local DB.
+Set AUTH_SECRET, the Google OAuth client ID and secret, and ADMIN_EMAILS.
+The local Google callback URI is `http://localhost:3000/api/auth/callback/google`.
+If recording data already exists, back up the DB before applying migrations.
 
 ```sh
-# schedule_manager/ で実行
+# Run in schedule_manager/
 npm run db:deploy
 npm run dev
 ```
 
-既存の録音環境では `.venv/bin/python -m pip install -r requirements-schedule.txt` だけを追加で実行し、録音サーバーを再起動する。新規の場合は別のターミナルで [Mac と iPad の証明書設定](../README.md#setup-laptop) を行う。
+In an existing recording environment, just additionally run `.venv/bin/python -m pip install -r requirements-schedule.txt` and restart the recording server. For a new setup, follow [Mac and iPad certificate setup](../README.md#setup-laptop) in another terminal.
 
 ```sh
 python3 -m venv .venv
@@ -44,32 +44,32 @@ python3 -m venv .venv
 .venv/bin/python server.py
 ```
 
-## 収録の流れ
+## Recording workflow
 
-1. 日程調整アプリの管理者がチーム、トピック、予約を確定する。トピック未登録、未確定、完了済みの予定は取得対象外。
-2. Mac の `/control` で **Schedule & results** を開く。管理者は `.env.schedule.local` の RECORDER_CONTROL_KEY を入力し、日本時間の日付を選んで **Load** を押す。オフラインに備えて収録前に読み込む。
-3. 予定を選び、待機中の話者端末と参加者の対応を確認する。初期値は端末ラベルと話者 ID の順で、各欄で変更できる。中央マイク、lav、AI は話者割り当てから除外する。確認後に待機中の話者端末が入れ替わった場合は録音を開始せず、割り当ての再確認を求める。通常の手動録音も選択可能。
-4. 録音開始後は経過時間と予定時間を表示する。終了は手動で行う。録音先は `recordings/<日時>_<セッション名>/`。予定と端末別の話者 ID は session.json に保存する。トピック本文は取得しない。
-5. 保存後に管理者が録音内容を確認し、**Complete** または **Re-record** を選ぶ。不完全な録音（強制保存、音声なし、録音中の iPad の再読み込みを含む）は再収録のみ選択できる。再収録では同じトピックの予約が未確定に戻る。送信後、管理画面の録音計画にローカル録音 ID と収録秒数が表示される。
+1. An admin of the scheduler app finalizes teams, topics, and bookings. Schedules without a topic, unconfirmed, or already completed are not fetched.
+2. On the Mac, open **Schedule & results** in `/control`. The admin enters RECORDER_CONTROL_KEY from `.env.schedule.local`, picks a date (JST), and presses **Load**. Load before recording in case you go offline.
+3. Select a schedule and confirm the mapping between waiting speaker devices and participants. Defaults follow device label and speaker ID order, and each field can be changed. The center mic, lav, and AI are excluded from speaker assignment. If the waiting speaker devices change after confirmation, recording does not start and you are asked to reconfirm the assignment. Normal manual recording is also available.
+4. After recording starts, elapsed and scheduled time are shown. Stop recording manually. Output goes to `recordings/<datetime>_<session-name>/`. The schedule and per-device speaker IDs are saved in session.json. Topic text is never fetched.
+5. After saving, the admin checks the recording and selects **Complete** or **Re-record**. Incomplete recordings (forced save, no audio, or an iPad reloaded during recording) can only be marked for re-recording. Re-recording returns the booking for the same topic to unconfirmed. After submission, the local recording ID and duration in seconds appear in the recording plan on the admin screen.
 
-日付別キャッシュと送信待ちデータは録音先の `.schedule/` に接続先ごとに保存する。氏名や ID を含むため共有しない。通信できないときは取得日時を確認してキャッシュを利用する。初回取得前でも手動録音は可能。読み取れないキャッシュや送信待ちファイルは `*.bad` に名前を変えて除外し、ログに記録する。保存直後に録音サーバーが停止した場合は、次回起動時に session.json から review を復元する。
+Per-date caches and the outgoing queue are stored per endpoint in `.schedule/` under the recording directory. They contain names and IDs, so do not share them. When offline, check the fetch time and use the cache. Manual recording works even before the first fetch. Unreadable cache or queue files are renamed to `*.bad`, excluded, and logged. If the recording server stops right after saving, review is restored from session.json on the next start.
 
-| 表示 | 操作 |
+| Status | Action |
 | --- | --- |
-| review | 内容を確認して結果を選ぶ |
-| pending | 予約終了前や通信障害の場合は60秒ごとに自動再送。再起動後も再開する。401 の場合は共有トークンを確認する |
-| sent | 登録済み。未送信分はすべて、送信済みは直近3件を表示する。それ以前の履歴は管理画面で確認する |
-| conflict | 予約変更や別の結果の登録などで自動再送を停止。管理者が録音計画とローカル録音を照合する |
+| review | Check the recording and select a result |
+| pending | Retried automatically every 60 seconds before the booking ends or during network failures. Resumes after restart. On 401, check the shared token |
+| sent | Registered. All unsent items are shown, plus the 3 most recent sent ones. See the admin screen for older history |
+| conflict | Auto-retry stopped, e.g. because the booking changed or another result was registered. An admin reconciles the recording plan with the local recordings |
 
-## 手動設定と本番運用
+## Manual configuration and production
 
-- Mac の `.env.schedule.local` は [記入例](../.env.schedule.example) を参照。SCHEDULE_URL を空にすると連携が無効になる。既存の環境変数がファイルより優先される。
-- RECORDER_API_TOKEN は `openssl rand -hex 32` で作成し、Mac と Next.js のサーバー環境に同じ値を指定する。ブラウザには渡さない。ローカル初期化スクリプトは Next.js の開発用に `schedule_manager/.env.development.local` を作成する。
-- RECORDER_CONTROL_KEY は別途 `openssl rand -hex 16` で作成して Mac だけに設定する。日程連携の操作に使用する。従来の手動録音や端末操作はこのキーの対象外なので、収録用の信頼できる LAN 内で利用する。
-- 本番用には別の鍵を用意し、SCHEDULE_URL を HTTPS のオリジンに変更する。送信待ちの結果は切り替え前に同期する。設定変更後は各サーバーを再起動する。
-- [CI/CD](../schedule_manager/docs/ci-cd.md) では Vercel CLI を `schedule_manager/` で実行する。Vercel のプロジェクトルートは CLI の作業ディレクトリから見た `.` とする。プレビューと本番で DB と鍵を分ける。
+- For the Mac's `.env.schedule.local`, see the [example](../.env.schedule.example). Leaving SCHEDULE_URL empty disables the integration. Existing environment variables take precedence over the file.
+- Generate RECORDER_API_TOKEN with `openssl rand -hex 32` and set the same value on the Mac and in the Next.js server environment. Never expose it to the browser. The local init script creates `schedule_manager/.env.development.local` for Next.js development.
+- Generate RECORDER_CONTROL_KEY separately with `openssl rand -hex 16` and set it on the Mac only. It is used for schedule integration operations. Regular manual recording and device control are not protected by this key, so use them only within a trusted recording LAN.
+- Use separate keys for production and change SCHEDULE_URL to an HTTPS origin. Sync queued results before switching. Restart each server after changing settings.
+- [CI/CD](../schedule_manager/docs/ci-cd.md) runs the Vercel CLI in `schedule_manager/`. The Vercel project root is `.` relative to the CLI's working directory. Use separate DBs and keys for preview and production.
 
-## テスト
+## Tests
 
 ```sh
 .venv/bin/python -m unittest discover -s tests
@@ -77,4 +77,4 @@ python3 -m venv .venv
 node --test .github/scripts/verify-target.test.mjs
 ```
 
-DB 結合テストは CI と同様、localhost 上でマイグレーション済みの空の専用スキーマ `recording_test_1` などを指定したときだけ実行する。
+DB integration tests run only when, as in CI, you specify an empty, migrated, dedicated schema on localhost such as `recording_test_1`.
