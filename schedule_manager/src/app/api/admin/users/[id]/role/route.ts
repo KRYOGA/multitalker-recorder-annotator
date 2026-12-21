@@ -1,4 +1,4 @@
-import { UserRole } from "@prisma/client";
+import { Prisma, UserRole } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { isEnvAdminEmail } from "@/auth";
 import { requireApiAdmin } from "@/lib/auth-helpers";
@@ -58,25 +58,41 @@ export async function PATCH(
     );
   }
 
-  if (
-    nextRole !== "ADMIN" &&
-    (await prisma.recording.count({
-      where: {
-        supervisorIds: { has: id },
-        status: "CONFIRMED",
-        confirmedEndAt: { gt: new Date() },
+  // Check and update in one serializable transaction: the booking route reads
+  // admin roles inside its own serializable transaction, so a concurrent
+  // confirmation that picks this user as supervisor conflicts with this one.
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        if (
+          nextRole !== UserRole.ADMIN &&
+          (await tx.recording.count({
+            where: {
+              supervisorIds: { has: id },
+              status: "CONFIRMED",
+              confirmedEndAt: { gt: new Date() },
+            },
+          }))
+        )
+          return NextResponse.json(
+            { error: "立ち会い予定を変更してから権限を解除してください。" },
+            { status: 409 },
+          );
+        const updated = await tx.user.update({
+          where: { id },
+          data: { role: nextRole },
+          select: { id: true, role: true },
+        });
+        return NextResponse.json({ user: updated });
       },
-    }))
-  )
-    return NextResponse.json(
-      { error: "立ち会い予定を変更してから権限を解除してください。" },
-      { status: 409 },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
-  const updated = await prisma.user.update({
-    where: { id },
-    data: { role: nextRole },
-    select: { id: true, role: true },
-  });
-
-  return NextResponse.json({ user: updated });
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")
+      return NextResponse.json(
+        { error: "他の操作と競合しました。再読み込みしてください。" },
+        { status: 409 },
+      );
+    throw e;
+  }
 }

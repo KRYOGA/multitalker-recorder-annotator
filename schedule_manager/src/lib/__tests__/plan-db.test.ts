@@ -10,12 +10,14 @@ import { DELETE as remove } from "@/app/api/recordings/[id]/route";
 import { GET as listSessions } from "@/app/api/recorder/sessions/route";
 import { POST as submitResult } from "@/app/api/recorder/sessions/[id]/result/route";
 import { POST as manage } from "@/app/api/admin/plan/route";
+import { PATCH as setRole } from "@/app/api/admin/users/[id]/role/route";
 import { getRecordingDetailWithCandidates } from "../recording-service";
 import { jstDateTimeToUtc } from "../jst";
 
 vi.mock("@/lib/auth-helpers", () => ({
   requireApiAdmin: async () => ({ user: { id: "X", role: "ADMIN" } }),
 }));
+vi.mock("@/auth", () => ({ isEnvAdminEmail: () => false }));
 function body(payload: object) {
   return new NextRequest("http://localhost/api", {
     method: "POST",
@@ -187,6 +189,31 @@ it.skipIf(
       expect(
         (await getRecordingDetailWithCandidates(id))?.recording.completed,
       ).toBe(true);
+      // An admin who still supervises a future booking keeps the role.
+      await prisma.user.create({
+        data: { id: "Y", email: "Y@example.test", role: "ADMIN" },
+      });
+      await prisma.recording.update({
+        where: { id },
+        data: { supervisorIds: ["Y"] },
+      });
+      const demote = () =>
+        setRole(
+          new NextRequest("http://localhost/api", {
+            method: "PATCH",
+            body: JSON.stringify({ role: "PARTICIPANT" }),
+          }),
+          { params: Promise.resolve({ id: "Y" }) },
+        );
+      expect((await demote()).status).toBe(409);
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id: "Y" } })).role,
+      ).toBe("ADMIN");
+      await prisma.recording.update({
+        where: { id },
+        data: { supervisorIds: ["X"] },
+      });
+      expect((await demote()).status).toBe(200);
     } finally {
       clock.mockRestore();
       vi.unstubAllEnvs();
