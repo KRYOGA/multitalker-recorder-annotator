@@ -690,6 +690,8 @@ async def state_pusher():
 async def _startup():
     app.state.schedule = schedule.configure(REC_DIR)
     if app.state.schedule:
+        # a crash between saving session.json and writing the take file must not lose the result
+        await asyncio.to_thread(app.state.schedule.recover, REC_DIR)
         app.state.sync_task = asyncio.create_task(app.state.schedule.worker())
     asyncio.create_task(state_pusher())
     if not ARGS.no_update_check:

@@ -201,6 +201,7 @@ function updateAssignments() {
     select.className = "grow";
     row.participants.forEach((id, i) => select.add(new Option(row.participantNames[i] || id, id)));
     select.selectedIndex = index;
+    select.dataset.label = label;
     line.append(select);
     $("assignments").append(line);
   });
@@ -261,10 +262,13 @@ function startSession() {
   const booking = chosenBooking();
   let selection;
   if (booking) {
-    const participants = Array.from($("assignments").querySelectorAll("select"), s => s.value);
+    const selects = Array.from($("assignments").querySelectorAll("select"));
+    const participants = selects.map(s => s.value);
+    // the server refuses the start if the armed speaker devices no longer match these labels
+    const labels = selects.map(s => s.dataset.label);
     if (new Set(participants).size !== booking.participants.length) return alert("Assign each speaker once.");
     if (!confirm(jst(booking.startTime) + " JST · " + $("name").value + " — speaker assignments checked?")) return;
-    selection = { day: loadedDay, version: booking.version, participants, key: $("controlKey").value };
+    selection = { day: loadedDay, version: booking.version, participants, labels, key: $("controlKey").value };
   }
   const issues = preflight();
   if (issues.length && !confirm(`Problems:\n• ${issues.join("\n• ")}\n\nStart anyway?`)) return;
