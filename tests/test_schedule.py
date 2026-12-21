@@ -1,0 +1,265 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock, patch
+from urllib.error import HTTPError
+
+import server
+from schedule import Schedule, HTTPException
+
+
+class ScheduleTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.args = (self.root, "https://schedule.example", "x" * 32, "y" * 16)
+        self.sync = Schedule(*self.args)
+        self.row = dict(sessionId="r1", team="Blue", sessionNumber=2, version="1" * 64,
+                        startTime="2026-01-01T00:00:00.000Z", participants=["A", "B"],
+                        participantNames=["One", "Two"], durationMinutes=20, topicId="r1")
+        self.day = "2026-01-01"
+        self.sync.api = Mock(return_value={"sessions": [self.row]})
+        self.selection = dict(day=self.day, key=self.args[-1], version=self.row["version"],
+                              participants=["B", "A"], labels=["spk1", "spk2"])
+
+    def take(self, sid, state="review", stopped=1000, devices=None):
+        self.sync.saved(dict(schedule=self.row, session_id=sid, started_at_ms=0, stopped_at_ms=stopped,
+                             closed_at_ms=2000, devices=devices or {"spk1": {"frames": 160}}))
+        path = self.sync.root / f"take-{sid}.json"
+        if state != "review":
+            item = json.loads(path.read_text())
+            item["state"] = state
+            path.write_text(json.dumps(item))
+        return path
+
+    async def record(self, hub, events=None):
+        """Record one scheduled take with spk1, spk2 and center; return its session id."""
+        for label in ["spk2", "spk1", "center"]:
+            hub.devices[label] = dict(label=label, ws=AsyncMock(), armed=True, sample_rate=16000, channels=1)
+        self.assertIsNone(await hub.start("", "B", "", selection=self.selection))
+        sid = hub.session["meta"]["session_id"]
+        await hub.stop()
+        for label in list(hub.devices):
+            hub.session["files"][label].write(bytes(640))
+            await hub.device_finished(label, sid, 160, (events or {}).get(label, []))
+        return sid
+
+    async def test_offline_and_access(self):
+        fetched = (await self.sync.sessions(self.day))["sessions"]
+        self.sync.api.side_effect = OSError()
+        offline = await self.sync.sessions(self.day)
+        self.assertTrue(offline["cached"])
+        self.assertEqual(offline["sessions"], fetched)
+        self.assertEqual(offline["sessions"], [self.row])
+        with self.assertRaises(HTTPException):
+            await self.sync.sessions("2026-01-02")
+        self.sync.api.side_effect = HTTPError("", 401, "", {}, None)
+        with self.assertRaises(HTTPException):
+            await self.sync.sessions(self.day)
+        with self.assertRaises(HTTPException):
+            self.sync.select({**self.selection, "key": ""}, ["one", "two"])
+        with self.assertRaises(HTTPException):
+            self.sync.select({**self.selection, "participants": ["A", "A"]}, ["one", "two"])
+
+    async def test_record_and_resend_after_restart(self):
+        await self.sync.sessions(self.day)
+        hub = server.Hub()
+        with patch.object(server, "REC_DIR", self.root), patch.object(server.app.state, "schedule", self.sync):
+            sid = await self.record(hub)
+        meta = json.loads((self.root / sid / "session.json").read_text())
+        raw = (self.root / sid / "session.json").read_text()
+        self.assertNotIn(self.args[-1], raw)
+        self.assertNotIn(self.args[-2], raw)
+        self.assertEqual(json.loads(raw)["devices"]["spk1"]["speaker_id"], "B")
+        self.sync.queue(sid, "completed")
+        self.sync.api.side_effect = OSError()
+        await self.sync.flush()
+        restored = Schedule(*self.args)
+        restored.api = Mock(return_value={"id": "ok"})
+        await restored.flush()
+        await restored.flush()
+        restored.api.assert_called_once()
+        path, body = restored.api.call_args.args
+        self.assertEqual(path, "/r1/result")
+        self.assertEqual(body, {
+            "status": "completed", "recordingId": sid, "version": self.row["version"],
+            "startTime": self.row["startTime"],
+            "durationSeconds": round((meta["stopped_at_ms"] - meta["started_at_ms"]) / 1000)})
+        item = json.loads((restored.root / f"take-{sid}.json").read_text())
+        self.assertEqual((item["state"], item["attemptId"]), ("sent", "ok"))
+        with self.assertRaises(HTTPException):
+            restored.queue(sid, "retry")
+
+    async def test_reload_mid_session_is_retry_only(self):
+        await self.sync.sessions(self.day)
+        with patch.object(server, "REC_DIR", self.root), patch.object(server.app.state, "schedule", self.sync):
+            sid = await self.record(server.Hub(), {"spk2": [{"type": "page_reloaded", "server_ms": 1}]})
+        self.assertTrue(json.loads((self.sync.root / f"take-{sid}.json").read_text())["incomplete"])
+        with self.assertRaises(HTTPException):
+            self.sync.queue(sid, "completed")
+        self.sync.queue(sid, "retry")
+        # an uninterrupted take stays completable
+        self.take("clean")
+        self.sync.queue("clean", "completed")
+
+    async def test_speaker_devices_must_match_selection(self):
+        await self.sync.sessions(self.day)
+        for labels in (None, ["spk1"], ["spk1", "spk1"], ["spk1", "spk3"]):
+            with self.assertRaises(HTTPException) as caught:
+                self.sync.select({**self.selection, "labels": labels}, ["spk1", "spk2"])
+            self.assertEqual(caught.exception.status_code, 409)
+        booking = self.sync.select({**self.selection, "labels": ["spk2", "spk1"]}, ["spk1", "spk2"])
+        self.assertEqual(booking["devices"], {"spk2": "B", "spk1": "A"})
+        hub = server.Hub()
+        for label in ["spk3", "spk1", "center"]:  # spk2 was replaced after the operator checked
+            hub.devices[label] = dict(label=label, ws=AsyncMock(), armed=True, sample_rate=16000, channels=1)
+        with patch.object(server, "REC_DIR", self.root), patch.object(server.app.state, "schedule", self.sync):
+            self.assertIn("Speaker devices changed", await hub.start("", "B", "", selection=self.selection))
+        self.assertIsNone(hub.session)
+
+    async def test_corrupt_files_are_set_aside(self):
+        await self.sync.sessions(self.day)
+        bad = self.sync.root / "take-0bad.json"
+        bad.write_text("{not json")
+        (self.sync.root / "take-0shape.json").write_text(json.dumps({"state": "pending"}))
+        self.take("good")
+        self.sync.queue("good", "retry")
+        self.sync.api = Mock(return_value={"id": "ok"})
+        await self.sync.flush()
+        self.sync.api.assert_called_once()
+        self.assertEqual(json.loads((self.sync.root / "take-good.json").read_text())["state"], "sent")
+        self.assertFalse(bad.exists())
+        self.assertTrue((self.sync.root / "take-0bad.json.bad").exists())
+        self.assertTrue((self.sync.root / "take-0shape.json.bad").exists())
+        (self.sync.root / "take-1bad.json").write_text("[]")
+        self.assertEqual([i["body"]["recordingId"] for i in self.sync.results()], ["good"])
+        with self.assertRaises(HTTPException):
+            self.sync.queue("1bad", "retry")
+        # a broken day cache counts as no cache
+        self.sync.cache(self.day).write_text("{")
+        self.sync.api = Mock(side_effect=OSError())
+        with self.assertRaises(HTTPException) as caught:
+            await self.sync.sessions(self.day)
+        self.assertEqual(caught.exception.status_code, 503)
+        self.sync.cache(self.day).write_text("{")
+        with self.assertRaises(HTTPException) as caught:
+            self.sync.select(self.selection, ["spk1", "spk2"])
+        self.assertEqual(caught.exception.status_code, 409)
+
+    async def test_invalid_rows_are_rejected(self):
+        for broken in ({"participants": None}, {"sessionNumber": "2"}, {"sessionId": "../x"},
+                       {"version": None}, {"participantNames": ["One"]}):
+            self.sync.api = Mock(return_value={"sessions": [{**self.row, **broken}]})
+            with self.assertRaises(HTTPException) as caught:
+                await self.sync.sessions(self.day)
+            self.assertEqual(caught.exception.status_code, 502)
+            self.assertFalse(self.sync.cache(self.day).exists())
+        self.sync.api = Mock(return_value={"sessions": [{**self.row, "participantNames": [None, "Two"]}]})
+        await self.sync.sessions(self.day)
+        # an old cache with a malformed row gives a controlled error at start
+        self.sync.cache(self.day).write_text(json.dumps({"sessions": [{**self.row, "participants": "AB"}]}))
+        with self.assertRaises(HTTPException) as caught:
+            self.sync.select(self.selection, ["spk1", "spk2"])
+        self.assertEqual(caught.exception.status_code, 409)
+
+    async def test_startup_rebuilds_missing_take(self):
+        await self.sync.sessions(self.day)
+        with patch.object(server, "REC_DIR", self.root), patch.object(server.app.state, "schedule", self.sync):
+            sid = await self.record(server.Hub())
+        take = self.sync.root / f"take-{sid}.json"
+        expected = json.loads(take.read_text())
+        take.unlink()  # the recorder stopped before writing the take file
+        other = self.root / "other" / "session.json"
+        other.parent.mkdir()
+        other.write_text(json.dumps({**json.loads((self.root / sid / "session.json").read_text()),
+                                     "session_id": "other", "schedule": {**self.row, "scheduler": "elsewhere"}}))
+        (self.root / "broken").mkdir()
+        (self.root / "broken" / "session.json").write_text("{")
+        restored = Schedule(*self.args)
+        restored.recover(self.root)
+        self.assertEqual(json.loads(take.read_text()), expected)
+        self.assertFalse((restored.root / "take-other.json").exists())
+        restored.queue(sid, "retry")
+        restored.recover(self.root)  # existing takes are left alone
+        self.assertEqual(json.loads(take.read_text())["state"], "pending")
+
+    def test_results_keep_recent_sent(self):
+        for i in range(5):
+            self.take(f"{i}", "sent")
+        for i in range(5, 9):
+            self.take(f"{i}")
+        self.take("9", "conflict")
+        self.assertEqual([i["body"]["recordingId"] for i in self.sync.results()],
+                         ["9", "8", "7", "6", "5", "4", "3", "2"])
+
+    async def test_incomplete_and_conflict(self):
+        self.sync.saved(dict(schedule=self.row, session_id="take", started_at_ms=0,
+                             stopped_at_ms=None, closed_at_ms=3000, devices={}))
+        with self.assertRaises(HTTPException):
+            self.sync.queue("take", "completed")
+        self.sync.queue("take", "retry")
+        self.sync.api.side_effect = [HTTPError("", code, "", {}, None) for code in (425, 409)]
+        for _ in range(3):
+            await self.sync.flush()
+        self.assertEqual(self.sync.api.call_count, 2)
+        self.assertEqual(json.loads((self.sync.root / "take-take.json").read_text())["state"], "conflict")
+
+
+class CompatibilityTests(IsolatedAsyncioTestCase):
+    async def test_manual_recording_without_schedule(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".env").write_text("SCHEDULE_URL=https://unrelated.example\n")
+            with patch("schedule.__file__", str(root / "schedule.py")), \
+                 patch.dict("os.environ", {}, clear=True), patch.dict("sys.modules", {"dotenv": None}):
+                self.assertIsNone(server.schedule.configure(root))
+            with patch.object(server, "REC_DIR", root), patch.object(server.app.state, "schedule", None):
+                hub = server.Hub()
+                hub.devices["one"] = dict(label="spk1", speaker="S1", ws=AsyncMock(),
+                                          armed=True, sample_rate=16000, channels=1)
+                self.assertFalse(hub.state()["scheduleEnabled"])
+                self.assertIsNone(await hub.start("manual", "B", ""))
+                sid = hub.session["meta"]["session_id"]
+                hub.session["files"]["one"].write(bytes(640))
+                await hub.stop()
+                await hub.device_finished("one", sid, 160, [])
+                meta = json.loads((root / sid / "session.json").read_text())
+                self.assertNotIn("schedule", meta)
+                self.assertEqual(meta["devices"]["spk1"]["speaker_id"], "S1")
+                self.assertTrue((root / sid / "spk1.wav").is_file())
+                self.assertFalse((root / ".schedule").exists())
+
+    def test_root_paths_and_opt_in(self):
+        import tools.init_schedule as init
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(server.REC_DIR, root / "recordings")
+        self.assertEqual(server.CERT_DIR, root / "certs")
+        self.assertEqual(server.STATIC, root / "static")
+        with TemporaryDirectory() as directory, patch.dict("os.environ", {}, clear=True):
+            demo = Path(directory)
+            (demo / "schedule_manager").mkdir()
+            with patch.object(init, "__file__", str(demo / "tools/init_schedule.py")), \
+                 patch("schedule.__file__", str(demo / "schedule.py")), patch("os.umask"):
+                init.main()
+                sync = server.schedule.configure(demo / "recordings")
+                self.assertEqual(sync.url, "http://127.0.0.1:3000")
+                self.assertIn(sync.token, (demo / "schedule_manager/.env.development.local").read_text())
+                with self.assertRaises(SystemExit):
+                    init.main()
+
+    def test_init_completes_partial_setup(self):
+        import tools.init_schedule as init
+        with TemporaryDirectory() as directory:
+            demo = Path(directory)
+            (demo / "schedule_manager").mkdir()
+            manager = demo / "schedule_manager/.env.development.local"
+            manager.write_text("RECORDER_API_TOKEN=" + "t" * 64 + "\n")
+            with patch.object(init, "__file__", str(demo / "tools/init_schedule.py")), patch("os.umask"):
+                init.main()
+                self.assertEqual(manager.read_text(), "RECORDER_API_TOKEN=" + "t" * 64 + "\n")
+                self.assertIn("RECORDER_API_TOKEN=" + "t" * 64 + "\n", (demo / ".env.schedule.local").read_text())
+                manager.unlink()
+                init.main()
+                self.assertEqual(manager.read_text(), "RECORDER_API_TOKEN=" + "t" * 64 + "\n")

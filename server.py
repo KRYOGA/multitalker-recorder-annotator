@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 import uvicorn
+import schedule
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -38,6 +39,8 @@ AI_CONFIG = ROOT / "ai_agents.json"
 CERT_DIR = ROOT / "certs"
 
 app = FastAPI()
+app.state.schedule = None
+app.include_router(schedule.router)
 
 # --- version stamps, so stale pages / a stale server are visible instead of silently misbehaving ---
 _build_cache: tuple[float, str] = (0.0, "")
@@ -132,12 +135,12 @@ class Hub:
                 "id": s["meta"]["session_id"], "name": s["meta"]["name"], "mode": s["meta"]["mode"],
                 "state": s["state"], "started_at": s["meta"]["started_at_ms"],
                 "finished": sorted(s["finished"]), "members": sorted(s["members"].values()),
-                "markers": len(s["meta"]["markers"]),
+                "markers": len(s["meta"]["markers"]), "minutes": s["meta"].get("schedule", {}).get("durationMinutes"),
                 "ai": {k: s["meta"]["ai"].get(k) for k in ("scenario", "agent", "provider", "device")},
             }
         b = self.bridge
         return {"type": "state", "server_ms": now_ms(), "devices": self.public_devices(),
-                "session": sess, "last_session": self.last_session,
+                "scheduleEnabled": bool(app.state.schedule), "session": sess, "last_session": self.last_session,
                 "rotate": self.rotate, "ai_agents": self.ai_agents,
                 "ai_status": b.status if b else None, "build": static_build(), "update": UPDATE if UPDATE["available"] else None, "server_stale": server_src_hash() != SERVER_BOOT_HASH}
 
@@ -160,7 +163,7 @@ class Hub:
                 pass
 
     # ---------- session control ----------
-    async def start(self, name: str, mode: str, notes: str, ai: dict | None = None) -> str | None:
+    async def start(self, name: str, mode: str, notes: str, ai: dict | None = None, selection=None) -> str | None:
         async with self.lock:
             if self.session:
                 return "A session is already running."
@@ -196,6 +199,16 @@ class Hub:
                         return (f"No API key: set {agent_cfg.get('key_env')} in the terminal, then restart "
                                 "python server.py.")
 
+            booking = None
+            if selection is not None:
+                if not app.state.schedule or not isinstance(selection, dict):
+                    return "Schedule unavailable"
+                try:
+                    booking = app.state.schedule.select(selection, [l for l in labels if is_speaker(l)])
+                except HTTPException as exc:
+                    return exc.detail
+                name = f"{booking['team']}_{booking['sessionNumber']:02d}_{booking['sessionId']}"
+
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             slug = re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-")[:40]
             sid = f"{stamp}_{slug}" if slug else stamp
@@ -214,12 +227,14 @@ class Hub:
                        "barge_in": bool(ai_cfg.get("barge_in")) if scenario == "api" else None,
                        "config": {k: v for k, v in (agent_cfg or {}).items() if k != "key_env"}},
             }
+            if booking:
+                meta["schedule"] = booking
             members, files = {}, {}
             for did, d in armed.items():
                 key = d["label"]
                 members[did] = key
                 meta["devices"][key] = {
-                    "device_id": did, "label": key, "speaker_id": d.get("speaker", ""),
+                    "device_id": did, "label": key, "speaker_id": (booking or {}).get("devices", {}).get(key, d.get("speaker", "")),
                     "sample_rate": d.get("sample_rate"), "channels": d.get("channels"),
                     "raw_file": f"{key}.f32", "wav_file": f"{key}.wav",
                     "mic": d.get("mic", ""), "clock_rtt_ms": d.get("rtt_ms"),
@@ -334,6 +349,11 @@ class Hub:
         s = self.session
         s["meta"]["closed_at_ms"] = now_ms()
         self._save_meta()
+        if "schedule" in s["meta"]:
+            try:
+                app.state.schedule.saved(s["meta"])
+            except OSError:
+                await self.to_admins({"type": "error", "text": "Audio saved. Register result manually in Schedule Manager."})
         self.last_session = s["meta"]["session_id"]
         self.session = None
         await self.to_admins({"type": "info", "text": f"Session saved: recordings/{self.last_session}"})
@@ -470,7 +490,7 @@ def is_speaker(label) -> bool:
 async def no_cache(request, call_next):
     # Safari caches scripts aggressively; always revalidate so iPads pick up updates.
     resp = await call_next(request)
-    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/schedule/") else "no-cache"
     return resp
 
 
@@ -586,7 +606,7 @@ async def ws_endpoint(ws: WebSocket):
                     hub._save_meta()
             elif role == "admin":
                 if t == "start":
-                    err = await hub.start(m.get("name", ""), m.get("mode", "B"), m.get("notes", ""), m.get("ai"))
+                    err = await hub.start(m.get("name", ""), m.get("mode", "B"), m.get("notes", ""), m.get("ai"), m.get("selection"))
                     if err:
                         await ws.send_text(json.dumps({"type": "error", "text": err}))
                 elif t == "stop":
@@ -668,6 +688,11 @@ async def state_pusher():
 
 @app.on_event("startup")
 async def _startup():
+    app.state.schedule = schedule.configure(REC_DIR)
+    if app.state.schedule:
+        # a crash between saving session.json and writing the take file must not lose the result
+        await asyncio.to_thread(app.state.schedule.recover, REC_DIR)
+        app.state.sync_task = asyncio.create_task(app.state.schedule.worker())
     asyncio.create_task(state_pusher())
     if not ARGS.no_update_check:
         asyncio.create_task(update_checker(ARGS.repo, ARGS.branch))

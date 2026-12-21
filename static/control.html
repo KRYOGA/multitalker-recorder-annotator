@@ -9,6 +9,19 @@
 <div id="update" class="banner info" hidden></div>
 <div id="msgs"></div>
 
+<details class="card" id="schedule" hidden>
+  <summary>Schedule &amp; results · JST</summary>
+  <div class="row">
+    <input type="password" id="controlKey" placeholder="Control key" autocomplete="off" aria-label="Control key">
+    <button id="loadSchedule">Load</button>
+  </div>
+  <input type="date" id="scheduleDay" aria-label="Schedule date in Japan">
+  <div id="scheduleInfo" role="status" class="muted"></div>
+  <select id="booking" aria-label="Scheduled session"><option value="">Manual recording</option></select>
+  <div id="assignments"></div>
+  <div id="results"></div>
+</details>
+
 <section class="card hero" id="hero">
   <div id="heroState">…</div>
   <div id="heroSub" class="muted"></div>
