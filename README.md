@@ -1,4 +1,7 @@
-# multitalker-recorder-annotator
+# multitalker-recorder
+
+> [!NOTE]
+> Note that annotation is tool is now maintained in separate repo: https://github.com/human-ai-lab/multitalker-annotator
 
 A self-hosted web app that records several iPads at the same time and keeps them in sync. Each iPad opens a
 web page and records raw audio; one admin phone or laptop starts and stops everything. Everything stays on
