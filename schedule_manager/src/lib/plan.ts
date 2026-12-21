@@ -198,33 +198,33 @@ export function options(ctx: Context, job: Job, min: number, only?: number) {
 }
 
 export type Choice = Slot & { id: string };
-type State = {
-  picks: Choice[];
+type Score = { n: number; visits: number; wait: number; end: number };
+type State = Score & {
+  pick?: Choice;
+  prev?: State;
   counts: Map<string, number>;
-  visits: number;
-  wait: number;
-  end: number;
+  used: number[];
 };
-function compare(a: State, b: State) {
-  return (
-    b.picks.length - a.picks.length ||
-    a.visits - b.visits ||
-    a.end - b.end ||
-    a.wait - b.wait
-  );
+type Child = Score & { parent: State; group: number; slot: Slot; id: string };
+function compare(a: Score, b: Score) {
+  return b.n - a.n || a.visits - b.visits || a.end - b.end || a.wait - b.wait;
 }
+const byEnd = (a: Score, b: Score) => a.end - b.end || compare(a, b);
 
 // Search multiple team orders. Equivalent sessions of the same team share a candidate list.
+// Every feasible date of a team's next session is expanded: whether a later
+// date saves joint speaker visits depends on the teams scheduled after it.
 export function propose(
   groups: { jobs: string[]; slots: Slot[] }[],
   fixed: Event[],
 ) {
   const initial: State = {
-    picks: [],
+    n: 0,
     counts: dayCounts(fixed),
     visits: 0,
     wait: 0,
     end: 0,
+    used: groups.map(() => 0),
   };
   const byDate = groups.map((g) => {
     const dates = new Map<string, Slot[]>();
@@ -232,74 +232,115 @@ export function propose(
       if (!dates.has(slot.date)) dates.set(slot.date, []);
       dates.get(slot.date)!.push(slot);
     }
-    return [...dates.values()].sort((a, b) => a[0].start - b[0].start);
+    return [...dates.values()]
+      .map((slots) => slots.sort((a, b) => a.start - b.start))
+      .sort((a, b) => a[0].start - b[0].start);
   });
-  let frontier = [{ state: initial, used: groups.map(() => 0) }];
-  let best = initial;
+  const speakers = [
+    ...new Set(groups.flatMap((g) => g.slots.flatMap((s) => s.ids))),
+  ];
+  // Picks are chronological, so only the last date's per-speaker counts still
+  // affect later picks: states are merged only when those counts also match.
+  const key = (c: Child) => {
+    const used = [...c.parent.used];
+    used[c.group]++;
+    const date = c.slot.date;
+    return (
+      used.join(",") +
+      ":" +
+      c.end +
+      ":" +
+      date +
+      ":" +
+      speakers
+        .map(
+          (u) => (c.parent.counts.get(date + u) ?? 0) + +c.slot.ids.includes(u),
+        )
+        .join(",")
+    );
+  };
+  const build = (c: Child): State => {
+    const counts = new Map(c.parent.counts);
+    for (const uid of c.slot.ids) {
+      const k = c.slot.date + uid;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    const used = [...c.parent.used];
+    used[c.group]++;
+    const { n, visits, wait, end } = c;
+    return {
+      n,
+      visits,
+      wait,
+      end,
+      counts,
+      used,
+      pick: { ...c.slot, id: c.id },
+      prev: c.parent,
+    };
+  };
+  let frontier = [initial];
+  let best: Child | undefined;
   while (frontier.length) {
-    const next: typeof frontier = [];
-    for (const { state, used } of frontier) {
+    const next: Child[] = [];
+    for (const state of frontier) {
       groups.forEach(({ jobs }, i) => {
-        const id = jobs[used[i]];
+        const id = jobs[state.used[i]];
         if (!id) return;
-        // Keep the earliest day, a denser day, and days that save a visit.
-        let fewest = Infinity,
-          capacity = 0;
+        const from = state.end + REST;
         for (const slots of byDate[i]) {
-          if (slots[slots.length - 1].start < state.end + REST) continue;
-          const slot = slots.find((s) => s.start >= state.end + REST);
-          if (!slot) continue;
-          const keys = slot.ids.map((uid) => slot.date + uid);
-          if (keys.some((k) => (state.counts.get(k) ?? 0) >= 6)) continue;
-          const extra = keys.filter((k) => !state.counts.has(k)).length;
-          const available = Math.min(
-            6,
-            Math.floor(
-              (slots[slots.length - 1].start - slot.start) / (LENGTH + REST),
-            ) + 1,
-          );
-          if (extra >= fewest && available <= capacity) continue;
-          fewest = Math.min(fewest, extra);
-          capacity = Math.max(capacity, available);
-          const counts = new Map(state.counts);
-          for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
-          const last = state.picks.at(-1);
-          const candidate = {
-            picks: [...state.picks, { ...slot, id }],
-            counts,
+          if (slots[slots.length - 1].start < from) continue;
+          let lo = 0,
+            hi = slots.length - 1;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (slots[mid].start >= from) hi = mid;
+            else lo = mid + 1;
+          }
+          const slot = slots[lo];
+          let extra = 0,
+            full = false;
+          for (const uid of slot.ids) {
+            const count = state.counts.get(slot.date + uid);
+            if (count === undefined) extra++;
+            else if (count >= 6) full = true;
+          }
+          if (full) continue;
+          const child: Child = {
+            parent: state,
+            group: i,
+            slot,
+            id,
+            n: state.n + 1,
             visits: state.visits + extra,
             wait:
               state.wait +
-              (last?.date === slot.date ? slot.start - state.end - REST : 0),
+              (state.pick?.date === slot.date ? slot.start - from : 0),
             end: slot.end,
           };
-          const updated = [...used];
-          updated[i]++;
-          next.push({ state: candidate, used: updated });
-          if (compare(candidate, best) < 0) best = candidate;
-          if (capacity === 6 && (fewest === 0 || !fixed.length)) break;
+          next.push(child);
+          if (!best || compare(child, best) < 0) best = child;
         }
       });
     }
     // Preserve early-finishing alternatives as well as low-travel ones.
-    next.sort((a, b) => compare(a.state, b.state));
-    const unique = new Map<string, (typeof next)[number]>();
-    for (const item of next) {
-      const key =
-        item.used.join(",") +
-        ":" +
-        item.state.end +
-        ":" +
-        item.state.picks.at(-1)?.date;
-      if (!unique.has(key)) unique.set(key, item);
-    }
-    const ranked = [...unique.values()];
-    frontier = [
-      ...new Set([
-        ...ranked.slice(0, 24),
-        ...ranked.sort((a, b) => a.state.end - b.state.end).slice(0, 16),
-      ]),
-    ];
+    const seen = new Set<string>();
+    const pick = (sorted: Child[], limit: number) => {
+      const chosen: Child[] = [];
+      for (const c of sorted) {
+        if (chosen.length >= limit) break;
+        const k = key(c);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        chosen.push(c);
+      }
+      return chosen;
+    };
+    const ranked = pick(next.sort(compare), 24);
+    frontier = [...ranked, ...pick(next.sort(byEnd), 16)].map(build);
   }
-  return best.picks;
+  const picks: Choice[] = [];
+  for (let node = best && build(best); node?.pick; node = node.prev)
+    picks.unshift(node.pick);
+  return picks;
 }
