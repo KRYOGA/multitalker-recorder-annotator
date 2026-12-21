@@ -285,12 +285,20 @@ export function propose(
     next.sort((a, b) => compare(a.state, b.state));
     const unique = new Map<string, (typeof next)[number]>();
     for (const item of next) {
+      // Picks are chronological, so only the last date's per-speaker counts
+      // still affect later picks. States differing in them are not merged.
+      const date = item.state.picks.at(-1)?.date ?? "";
       const key =
         item.used.join(",") +
         ":" +
         item.state.end +
         ":" +
-        item.state.picks.at(-1)?.date;
+        date +
+        ":" +
+        [...item.state.counts]
+          .filter(([k]) => k.startsWith(date))
+          .sort()
+          .join(";");
       if (!unique.has(key)) unique.set(key, item);
     }
     const ranked = [...unique.values()];

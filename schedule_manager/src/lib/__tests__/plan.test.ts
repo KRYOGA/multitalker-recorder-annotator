@@ -111,6 +111,36 @@ describe("Recording plan", () => {
     );
     expect(picks.map((p) => p.start)).toEqual([tomorrow, tomorrow + 25 * m]);
   });
+  it("keeps states whose remaining daily speaker budgets differ", () => {
+    // ABCD fits on day 1 or day 2; six ABEF sessions fill speaker A's day 2.
+    const day2 = t + 86400000;
+    const team = (start: number, members: string) => ({
+      ...slot(start),
+      ids: [...members],
+    });
+    const picks = propose(
+      [
+        {
+          jobs: ["abcd"],
+          slots: [
+            team(t, "ABCD"),
+            ...Array.from({ length: 7 }, (_, i) =>
+              team(day2 + i * 5 * m, "ABCD"),
+            ),
+          ],
+        },
+        {
+          jobs: Array.from({ length: 6 }, (_, i) => "abef" + i),
+          slots: Array.from({ length: 27 }, (_, i) =>
+            team(day2 + 60 * m + i * 5 * m, "ABEF"),
+          ),
+        },
+      ],
+      [],
+    );
+    expect(picks).toHaveLength(7);
+    expect(picks.find((p) => p.id === "abcd")?.start).toBe(t);
+  });
   it("uses exact lead and project boundaries", () => {
     const ctx = context();
     ctx.end = t + 20 * m;
