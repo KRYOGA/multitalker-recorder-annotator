@@ -56,7 +56,7 @@ Set `PREVIEW_DB_HOST` and `PRODUCTION_DB_HOST` as repository variables. Enter on
 1. Set only the repository variable `PREVIEW_CD` to `true` and check Preview on the next push to `dev`. For a manual run, specify the target branch in "Recording CI" under Actions.
 2. On Preview, check login, permissions, schedule registration, and re-recording. Also check what research members can see, key storage, and the Neon restore window.
 3. Set `PRODUCTION_CD` to `true` and have the admin merge the PR. In Actions, confirm the build, backup, migration, and release of the same commit. A successful production commit is tagged `production-<first 12 chars of SHA>`. Creating the tag requires contents write permission for Actions.
-4. Run the [smoke test](deployment.md#公開前の動作確認) on the production URL. If something goes wrong, set the corresponding CD variable to `false` and check any runs in progress. Changing the variable alone does not stop running jobs.
+4. Run the [smoke test](deployment.md#pre-release-checks) on the production URL. If something goes wrong, set the corresponding CD variable to `false` and check any runs in progress. Changing the variable alone does not stop running jobs.
 
 </description>
 </details>
@@ -71,7 +71,7 @@ Set `PREVIEW_DB_HOST` and `PRODUCTION_DB_HOST` as repository variables. Enter on
 2. In production, a candidate is created with [--prod --skip-domain](https://vercel.com/docs/cli/deploy) and checked in order: `/api/health` (DB and auth settings), `/api/auth/providers` (Google provider registration), then `/login`. If the candidate fails, the domain is not switched. Because the DB update completes first, make only changes compatible with the previous version.
 3. On success, [vercel promote](https://vercel.com/docs/cli/promote) switches the domain, and the fixed URL is rechecked without bypassing protection. A failure after the switch stops tag creation. It is not rolled back automatically, so check DB compatibility and, if needed, roll back to the last good production deployment in Vercel.
 4. To check manually, place [Schedule availability](../../.github/workflows/schedule-health.yml) on the default branch and choose **Actions → Schedule availability → Run workflow** on GitHub. It does not run on a schedule. On failure it retries after waiting 5 and 10 seconds, and the job fails after 3 failures.
-5. To check only the DB and auth settings without GitHub Actions, open `/api/health` on the production URL. A healthy response is HTTP 200 with `{"status":"ok"}`. On HTTP 503 or a timeout, follow [troubleshooting](deployment.md#500-エラー時の切り分け).
+5. To check only the DB and auth settings without GitHub Actions, open `/api/health` on the production URL. A healthy response is HTTP 200 with `{"status":"ok"}`. On HTTP 503 or a timeout, follow [troubleshooting](deployment.md#troubleshooting-500-errors).
 
 </description>
 </details>

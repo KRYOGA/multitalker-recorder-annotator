@@ -1,100 +1,100 @@
-# Recording を開発用 Mac から独立して運用する
+# Running Recording independently of the development Mac
 
-**24時間運用の設計**。開発者が Mac の電源を切っても、研究チームのメンバーが共通の HTTPS URL からログインし、日程を登録・確定できることを目標とする。機能要件は [README](../README.md) に従う。
+**Design for 24-hour operation.** The goal is that research team members can log in from a shared HTTPS URL and register and confirm schedules even when the developer's Mac is turned off. Functional requirements follow the [README](../README.md).
 
-| 役割 | 本番で使用するもの |
+| Role | Used in production |
 | --- | --- |
-| Web 画面・API | Vercel 上の Next.js |
-| 日程・ユーザーの永続化 | Neon の PostgreSQL に Prisma で接続 |
-| ログイン | Auth.js と Google OAuth |
-| 通知 | 初回公開ではアプリ内で日程を確認する。Slack 連携は今後の候補 |
+| Web UI and API | Next.js on Vercel |
+| Persistence of schedules and users | PostgreSQL on Neon, connected via Prisma |
+| Login | Auth.js with Google OAuth |
+| Notifications | In the initial release, schedules are checked in the app. Slack integration is a future candidate |
 
-ブラウザは Vercel にアクセスし、サーバー側から Neon に接続する。Mac、ローカル Docker、Cloudflare Tunnel は本番の通信経路に含めない。Vercel の固定ドメインを使えば独自ドメインや Cloudflare の導入は不要。
+Browsers access Vercel, and the server connects to Neon. The Mac, local Docker, and Cloudflare Tunnel are not part of the production traffic path. Using Vercel's fixed domain, no custom domain or Cloudflare setup is needed.
 
-## 無料枠での運用
+## Running on free tiers
 
-- **Web** は [Vercel Hobby](https://vercel.com/legal/terms) の個人利用または非商用利用の条件を満たす場合に利用する。固定の `*.vercel.app` URL を使い、独自ドメインの購入は不要。
-- **DB** は [Neon Free](https://neon.com/pricing) の [Scale to Zero](https://neon.com/docs/introduction/scale-to-zero) を有効のまま使う。5分間利用がなければ自動停止し、次のクエリで起動する。起動待ちを避けるための定期アクセスは追加しない。
-- **稼働確認** は本番デプロイ時と手動実行時に行う。定期監視による GitHub Actions の実行時間や DB の起動は発生しない。確認していない間の障害は自動通知されない。
-- **利用量** は Neon のコンピュートと転送量、Vercel の使用量、[GitHub Actions の実行時間とストレージ](https://docs.github.com/en/billing/concepts/product-billing/github-actions) を確認する。Preview と本番を同一 Neon プロジェクト内に作る場合は両環境の使用量を合算する。課金を避けるため、有料の超過利用は有効にしない。
+- **Web** uses [Vercel Hobby](https://vercel.com/legal/terms) as long as the conditions for personal or non-commercial use are met. Use the fixed `*.vercel.app` URL; no custom domain purchase is needed.
+- **DB** uses [Neon Free](https://neon.com/pricing) with [Scale to Zero](https://neon.com/docs/introduction/scale-to-zero) left enabled. It suspends automatically after 5 minutes of inactivity and starts on the next query. Do not add periodic requests to avoid the startup delay.
+- **Health checks** run at production deploy time and when run manually. There is no scheduled monitoring, so no GitHub Actions minutes or DB wake-ups are consumed by it. Failures between checks are not reported automatically.
+- **Usage**: check Neon compute and data transfer, Vercel usage, and [GitHub Actions minutes and storage](https://docs.github.com/en/billing/concepts/product-billing/github-actions). If Preview and production live in the same Neon project, their usage is combined. To avoid charges, do not enable paid overage.
 
-管理者の録音計画画面は表示中に30秒ごとに再計算する。使い終えたらタブを閉じるか、別のタブに切り替える。録音データは引き続き収録用 Mac に保存する。
+The admin's recording plan screen recalculates every 30 seconds while it is displayed. When finished, close the tab or switch to another tab. Recording data continues to be stored on the recording Mac.
 
-## 稼働条件と障害検知
+## Operating conditions and failure detection
 
-- 本番は固定 HTTPS URL を使用し、Google のコールバック先もそのホストに固定する。利用者に Vercel アカウントを要求しないよう、本番ドメインのアクセス設定を確認する。
-- [公開時と手動の稼働確認](ci-cd.md#production-cutover-and-health-checks) は、認証設定と DB の読み取りを確認する。Google 側の障害、ユーザーごとのログインや書き込みの成否までは判定しない。
-- 単一の本番 DB に依存する。クラウド障害や利用上限による停止は起こり得る。無停止の保証や別リージョンへの自動切り替えは含まない。
+- Production uses a fixed HTTPS URL, and the Google callback is also pinned to that host. Check the production domain's access settings so that users are not required to have a Vercel account.
+- The [health check at release time and the manual health check](ci-cd.md#production-cutover-and-health-checks) verify the auth configuration and a DB read. They do not determine Google-side outages or whether individual users can log in or write.
+- Production depends on a single DB. Outages caused by cloud failures or usage limits can happen. Zero-downtime guarantees and automatic failover to another region are not included.
 
-## 公開範囲を決める
+## Deciding who can access the app
 
-現行要件では Google ログインに成功した人を参加者として登録し、全 Recording や他の参加者の氏名を閲覧できる。**URL をチーム内だけで共有しても、閲覧者をチームに限定できない。** `ADMIN_EMAILS` は管理者の指定用で、参加者の許可リストにはならない。
+Under the current requirements, anyone who successfully logs in with Google is registered as a participant and can view all Recordings and other participants' names. **Sharing the URL only within the team does not restrict viewers to the team.** `ADMIN_EMAILS` designates admins; it is not an allowlist for participants.
 
-実データを入れる前に、この公開範囲でよいか研究チームで決める。メンバー限定にする場合は、README の要件を更新し、招待・アクセス停止などの制御を実装してから公開する。
+Before entering real data, the research team must decide whether this access scope is acceptable. To restrict access to members, update the requirements in the README and implement controls such as invitations and access revocation before publishing.
 
 <details>
-<summary>1. 本番用のデータベースと環境変数を準備する</summary>
+<summary>1. Prepare the production database and environment variables</summary>
 <description>
 
-1. Neon に本番用 PostgreSQL を作成する。Vercel の実行リージョンと近い場所を選ぶ。復元可能な期間、利用上限、費用を確認し、障害連絡先を決める。
-2. Vercel に Next.js プロジェクトを用意する。GitHub Actions から `main` を本番、`dev` を Preview にデプロイする。作業ブランチの PR では CI のみ実行する。Preview には検証用の別 DB と認証情報を用意する。ローカルでは従来どおり Docker を使う。
-3. Vercel の Production に以下を登録する。値はリポジトリやログに残さない。
+1. Create a production PostgreSQL database on Neon, in a region close to Vercel's execution region. Check the restore window, usage limits, and cost, and decide on an incident contact.
+2. Set up a Next.js project on Vercel. GitHub Actions deploys `main` to production and `dev` to Preview. PRs from work branches run CI only. Prepare a separate DB and credentials for Preview testing. Locally, keep using Docker as before.
+3. Register the following in Vercel's Production environment. Do not leave the values in the repository or logs.
 
-| 環境変数 | 設定内容 |
+| Environment variable | Value |
 | --- | --- |
-| `DATABASE_URL` | Neon が発行するプール接続用 URL。SSL 設定を保持する |
-| `AUTH_SECRET` | 本番専用に一度生成して保管する秘密値。再デプロイごとに変更しない |
-| `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | 本番用 Google OAuth クライアントの認証情報 |
-| `ADMIN_EMAILS` | 初期管理者の Google メールアドレス。複数ならカンマ区切り |
+| `DATABASE_URL` | Pooled connection URL issued by Neon. Keep the SSL settings |
+| `AUTH_SECRET` | A secret generated once for production only and stored safely. Do not change it on each redeploy |
+| `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Credentials of the production Google OAuth client |
+| `ADMIN_EMAILS` | Google email addresses of the initial admins. Comma-separated if more than one |
 
-新しい DB にマイグレーションを適用してもローカルのデータは移らない。既存データを引き継ぐ場合は、更新を一時停止してバックアップを取得し、別 DB で復元と件数照合を試してから切り替える。
+Applying migrations to a new DB does not move local data. To carry over existing data, pause updates, take a backup, test restoring it into a separate DB and reconciling record counts, and then switch over.
 
-参考資料は [Neon と Prisma](https://neon.com/docs/guides/prisma) および [Vercel の環境分離](https://vercel.com/docs/deployments/environments)。
-
-</description>
-</details>
-
-<details>
-<summary>2. DB の更新とデプロイを行う</summary>
-<description>
-
-1. Google Cloud でウェブアプリ用 OAuth クライアントの承認済みリダイレクト URI に `https://<本番ホスト名>/api/auth/callback/google` を登録する。本番 URL と完全一致させ、対象メンバーがログインできる公開設定か確認する。
-2. [CI/CD と復旧手順](ci-cd.md) に沿ってブランチ保護と環境ごとの設定を行う。
-3. CI に成功したコミットを Vercel CLI でビルドする。本番では DB を暗号化して保存した後に直接接続でマイグレーションを適用し、同じビルドを公開する。
-4. 本番 URL で下記の確認を行う。以降の DB 変更は、切り替え前のアプリも動くように列の追加と削除を別リリースに分ける。
-
-参考資料は [Google OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) および [Prisma の Vercel デプロイ手順](https://www.prisma.io/docs/orm/prisma-client/deployment/serverless/deploy-to-vercel)。
+References: [Neon and Prisma](https://neon.com/docs/guides/prisma) and [Vercel environments](https://vercel.com/docs/deployments/environments).
 
 </description>
 </details>
 
 <details>
-<summary>3. 初回公開ではメール配信を設定しない</summary>
+<summary>2. Update the DB and deploy</summary>
 <description>
 
-SMTP とリマインダーの定期実行は設定しない。参加者にはアプリ上で最新の予約を確認してもらう。メール通知・ICS 添付・事前リマインダーは初回公開の対象外とする。
+1. In Google Cloud, add `https://<production-host>/api/auth/callback/google` to the authorized redirect URIs of the web application OAuth client. Make it match the production URL exactly, and check that the publishing settings allow the intended members to log in.
+2. Configure branch protection and per-environment settings as described in [CI/CD and recovery](ci-cd.md).
+3. Build a commit that passed CI with the Vercel CLI. In production, after storing the DB encrypted, apply migrations over a direct connection and then publish the same build.
+4. Run the checks below on the production URL. For later DB changes, split adding and removing columns into separate releases so the app from before the switch keeps working.
 
-予約の確定・変更・キャンセル・中止ではメールを送信しない。
-
-Slack 通知は未実装。導入する場合は、確定・変更・キャンセル・中止の保存後にサーバーから通知する。送信に失敗しても予約は維持し、通知だけを再試行できるようにする。
-
-- 参加者だけに知らせる場合は、アプリの利用者と Slack ユーザー ID を紐付け、[Slack Web API](https://docs.slack.dev/reference/methods/chat.postMessage/) で個別に DM を送る。
-- 固定チャンネルの全員に共有できる場合は [Incoming Webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) を使える。投稿は変更の種類とアプリへのリンクに絞る。
-- 事前リマインダーも必要になったら、クラウド上で定期実行し、[既存の送信時刻判定](../src/lib/reminders.ts)を利用する。送信先を Slack に切り替える実装が必要。
+References: [Google OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) and [Prisma's guide to deploying on Vercel](https://www.prisma.io/docs/orm/prisma-client/deployment/serverless/deploy-to-vercel).
 
 </description>
 </details>
 
-## 公開前の動作確認
+<details>
+<summary>3. Do not set up email delivery in the initial release</summary>
+<description>
 
-テスト用の管理者と参加者を用意し、**開発用 Mac の電源を切ったまま**、別端末・別回線で確認する。
+Do not configure SMTP or scheduled reminder jobs. Participants check their latest bookings in the app. Email notifications, ICS attachments, and advance reminders are out of scope for the initial release.
 
-- [ ] 本番 URL から両者が Google ログインでき、参加者には管理者権限がない。
-- [ ] 参加者が空き時間を登録し、管理者が候補を確認して Recording を確定できる。
-- [ ] 再ログイン後も日時が日本時間で一致し、再デプロイ後も予約が残る。
-- [ ] SMTP 未設定でも予約を変更・キャンセルでき、参加者の画面に最新状態が反映される。
-- [ ] 検証環境で DB 障害を検知でき、バックアップを別 DB に復元して予約を確認できる。
+No email is sent when a booking is confirmed, changed, canceled, or called off.
 
-## 500 エラー時の切り分け
+Slack notifications are not implemented. If they are introduced, the server should send a notification after a confirmation, change, cancellation, or call-off is saved. A failed send must not affect the booking, and only the notification should be retryable.
 
-発生時刻（JST）と画面を記録し、Vercel の実行ログ、Neon の稼働状況・接続上限、本番の接続先、マイグレーション履歴を確認する。ログイン画面の表示だけでは DB の正常性を判定できない。復旧後はログインして予約の読み書きまで確認する。アプリを以前のデプロイに戻しても DB は元に戻らないため、スキーマの互換性を先に確認する。
+- To notify only the participants, link app users to Slack user IDs and send individual DMs with the [Slack Web API](https://docs.slack.dev/reference/methods/chat.postMessage/).
+- If sharing with everyone in a fixed channel is acceptable, an [Incoming Webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) can be used. Limit posts to the type of change and a link to the app.
+- If advance reminders become necessary, run them on a schedule in the cloud and reuse the [existing send-time logic](../src/lib/reminders.ts). Switching the delivery target to Slack requires implementation work.
+
+</description>
+</details>
+
+## Pre-release checks
+
+Prepare a test admin and a test participant, and check **with the development Mac turned off**, from a different device on a different network.
+
+- [ ] Both can log in with Google from the production URL, and the participant has no admin rights.
+- [ ] The participant can register free time, and the admin can review candidates and confirm a Recording.
+- [ ] Date/times still match in Japan time after logging in again, and bookings remain after a redeploy.
+- [ ] Bookings can be changed and canceled without SMTP configured, and the participant's screen shows the latest state.
+- [ ] In the test environment, a DB failure can be detected, and a backup can be restored into a separate DB with bookings verified.
+
+## Troubleshooting 500 errors
+
+Record the time (JST) and the screen, then check the Vercel runtime logs, Neon status and connection limits, the production connection target, and the migration history. The login screen rendering alone does not prove the DB is healthy. After recovery, log in and verify that bookings can be read and written. Rolling the app back to an earlier deployment does not roll back the DB, so check schema compatibility first.
