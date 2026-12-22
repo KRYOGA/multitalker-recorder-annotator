@@ -27,8 +27,8 @@ export async function GET(request: NextRequest) {
     process.env.ANNOTATOR_RETURN_URLS,
   );
   const state = params.get("state");
-  if (!returnUrl) return fail("Return address not allowed", 400);
-  if (!isValidState(state)) return fail("Invalid state", 400);
+  if (!returnUrl) return fail("戻り先URLが許可されていません。", 400);
+  if (!isValidState(state)) return fail("stateの指定が不正です。", 400);
 
   const user = await getSessionUser();
   if (!user) {
@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(login, { headers: noStore });
   }
   if (!LAUNCH_ROLES.includes(user.role))
-    return fail("Only annotators and admins can open the annotator", 403);
+    return fail("アノテーションツールを開くには、アノテーターまたは管理者の権限が必要です。", 403);
 
   const secret = process.env.ANNOTATOR_AUTH_SECRET;
   // Its own secret: never one of the bearer tokens.
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
     secret === process.env.RECORDER_API_TOKEN ||
     secret === process.env.ANNOTATOR_API_TOKEN
   )
-    return fail("Annotator sign-in is not configured", 503);
+    return fail("アノテーションツールへのログインが設定されていません。管理者に連絡してください。", 503);
 
   const token = signLaunchToken(launchClaims(user, returnUrl, state), secret);
   const target = new URL(returnUrl);

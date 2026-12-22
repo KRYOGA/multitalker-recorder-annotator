@@ -105,6 +105,23 @@ describe("annotator sign-in hand-off", () => {
     }
   });
 
+  it("explains every refusal in Japanese", async () => {
+    vi.stubEnv("ANNOTATOR_RETURN_URLS", CALLBACK);
+    vi.stubEnv("ANNOTATOR_AUTH_SECRET", "");
+    const refusal = async (q: string) => {
+      const res = await launch(q);
+      return [res.status, (await res.json()).error];
+    };
+    const japanese = expect.stringMatching(/[ぁ-ん].*。$/);
+
+    expect(await refusal(`state=${STATE}`)).toEqual([400, japanese]);
+    expect(await refusal(`return=${encodeURIComponent(CALLBACK)}&state=x`)).toEqual([400, japanese]);
+    user.current = { id: "p1", role: "PARTICIPANT" };
+    expect(await refusal(query)).toEqual([403, japanese]);
+    user.current = { id: "u1", role: "ANNOTATOR" };
+    expect(await refusal(query)).toEqual([503, japanese]);
+  });
+
   it("refuses when the secret is missing, short or shared with a bearer token", async () => {
     vi.stubEnv("ANNOTATOR_RETURN_URLS", CALLBACK);
     user.current = { id: "u1", role: "ANNOTATOR" };
