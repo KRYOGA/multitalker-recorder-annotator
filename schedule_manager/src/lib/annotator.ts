@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { UserRole } from "@prisma/client";
+import { sameSitePathSchema } from "./validation";
 
 // Sign-in hand-off to the annotator (human-ai-lab/multitalker-annotator).
 // Google credentials stay in this app: the annotator receives a short-lived
@@ -45,10 +46,9 @@ export function allowedReturn(
 }
 
 /** A path on this site to return to after signing in, never another site. */
-export function safeNextPath(next: string | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\"))
-    return "/";
-  return next;
+export function safeNextPath(next: unknown): string {
+  const parsed = sameSitePathSchema.safeParse(next);
+  return parsed.success ? parsed.data : "/";
 }
 
 const b64url = (data: string | Buffer) =>

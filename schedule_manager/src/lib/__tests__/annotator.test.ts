@@ -73,7 +73,25 @@ describe("annotator sign-in hand-off", () => {
     expect(isValidState("short")).toBe(false);
     expect(isValidState("a".repeat(20) + "<")).toBe(false);
     expect(safeNextPath("/annotator/launch?return=x")).toBe("/annotator/launch?return=x");
-    for (const bad of [undefined, "https://evil.example", "//evil.example", "/\\evil"])
+    const launchPath = "/annotator/launch?" + query;
+    expect(safeNextPath(launchPath)).toBe(launchPath);
+    for (const bad of [
+      undefined,
+      "",
+      "https://evil.example",
+      "//evil.example",
+      "/\\evil",
+      // Browsers drop these characters and would read "//evil.example".
+      "/\t/evil.example",
+      "/\n/evil.example",
+      "/\r/evil.example",
+      "\t//evil.example",
+      "/.//evil.example",
+      "/x/..//evil.example",
+      "/%2e//evil.example",
+      "///",
+      ["/a", "/b"],
+    ])
       expect(safeNextPath(bad)).toBe("/");
   });
 

@@ -199,3 +199,21 @@ export const recorderResult = z.object({
   durationSeconds: z.number().int().min(0).max(86400),
   status: z.enum(["completed", "retry"]),
 }).strict();
+
+// Any origin works here: it only shows whether a path stays on its own site.
+const PATH_BASE = "https://same-site.invalid";
+
+/**
+ * A path on this site (`/path?query`). It is parsed the way a browser does,
+ * because browsers drop tabs and newlines: "/\t/evil.example" is another site.
+ */
+export const sameSitePathSchema = z.string().refine((path) => {
+  if (!path.startsWith("/") || /[\\\p{Cc}]/u.test(path)) return false;
+  try {
+    const url = new URL(path, PATH_BASE);
+    // "/.//evil.example" normalizes to "//evil.example".
+    return url.origin === PATH_BASE && !url.pathname.startsWith("//");
+  } catch {
+    return false;
+  }
+}, "同じサイト内のパスを指定してください。");
