@@ -123,10 +123,12 @@ const pid = (d) => (d.speaker || "").trim().toUpperCase();
 const usesId = (d) => !chosenBooking() && isSpk(d.label) && d.kind !== "loopback";
 const needsId = (d) => usesId(d) && !isParticipantId(pid(d));
 function idIssues() {
-  const devs = (state?.devices || []).filter((d) => d.online && d.armed && usesId(d));
+  const armed = (state?.devices || []).filter((d) => d.online && d.armed);
+  const devs = armed.filter(usesId);
   const same = devs.filter((d) => !needsId(d) && devs.some((o) => o !== d && pid(o) === pid(d)));
   return [...devs.filter(needsId).map((d) => `${d.label} needs a participant ID`),
-    ...new Set(same.map((d) => `duplicate participant ID ${pid(d)}`))];
+    ...new Set(same.map((d) => `duplicate participant ID ${pid(d)}`)),
+    ...devs.filter((d) => pid(d) !== d.label && armed.some((o) => o.label === pid(d))).map((d) => `participant ID ${pid(d)} is also a device name`)];
 }
 
 function preflight() {

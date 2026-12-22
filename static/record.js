@@ -1,7 +1,7 @@
 import { Clock } from "./clock.js";
 const BUILD = "__BUILD__"; // replaced by the server; shown to the admin so stale pages are noticed
 import { EMOTIONS } from "./emotions.js";
-import { cleanParticipantId, isParticipantId } from "./participant.js";
+import { cleanParticipantId, isParticipantId, roleLabel } from "./participant.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -17,7 +17,7 @@ let tabId;
 try { tabId = sessionStorage.getItem("tabId") || rand().slice(0, 8); sessionStorage.setItem("tabId", tabId); }
 catch { tabId = rand().slice(0, 8); }
 const deviceId = `${baseId}-${tabId}`;
-$("label").value = store.get("label") || "spk1";
+$("label").value = roleLabel(store.get("label") || "spk1");
 const cleanLabel = (s) => String(s || "").replace(/[^A-Za-z0-9_-]+/g, "").slice(0, 24);
 const POS = [["spk1", "S1"], ["spk2", "S2"], ["spk3", "S3"], ["spk4", "S4"], ["center", "Center"], ["lav", "Lav"], ["ai", "AI"]];
 const isAiLabel = (l) => /^ai([-_0-9][A-Za-z0-9_-]*)?$/.test(l || "");
@@ -930,7 +930,7 @@ async function rearm() {
 }
 $("mic").onchange = () => { store.set("mic", $("mic").value); store.set("micPick", $("mic").value ? "" : "default"); if (armed && !(rec && !rec.stopped)) rearm(); };
 $("label").oninput = () => { const v = cleanLabel($("label").value); if (v !== $("label").value) $("label").value = v; renderChips(); };
-$("label").onchange = () => { $("label").value = cleanLabel($("label").value) || "spk1"; store.set("label", $("label").value); renderChips(); };
+$("label").onchange = () => { $("label").value = roleLabel(cleanLabel($("label").value)) || "spk1"; store.set("label", $("label").value); renderChips(); };
 $("speaker").oninput = (e) => {
   if (e.isComposing) return;   // a Japanese keyboard is still composing; cleaned on change
   const v = cleanParticipantId($("speaker").value);
@@ -1025,8 +1025,9 @@ setInterval(() => {
   $("phint").style.visibility = recording || uploading ? "hidden" : "visible";
   document.body.classList.toggle("recording", recording);
   $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = $("camSound").disabled = recording;
+  // Only a hint: this page can't tell whether the next session is scheduled. The control page blocks the start.
   // center, lav and AI devices record no single participant (rotSpeaker: a speaker iPad)
-  $("idWarn").style.display = rotSpeaker() && !isParticipantId($("speaker").value) && document.activeElement !== $("speaker") ? "" : "none";
+  $("idWarn").style.display = rotSpeaker() && !isParticipantId($("speaker").value) ? "" : "none";
   $("arm").disabled = recording || arming;
   $("arm").textContent = armed ? "Disarm" : arming ? "Arming…" : "Arm microphone";
   $("arm").className = armed ? "big ghost" : "big";
