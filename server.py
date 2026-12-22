@@ -208,6 +208,15 @@ class Hub:
                 except HTTPException as exc:
                     return exc.detail
                 name = f"{booking['team']}_{booking['sessionNumber']:02d}_{booking['sessionId']}"
+            else:   # scheduled sessions take their participant IDs from the scheduler
+                ids = {d["label"]: participant_id(d.get("speaker")) for d in armed.values() if has_participant(d)}
+                missing = sorted(label for label, pid in ids.items() if not pid)
+                if missing:
+                    return f"Set a three-letter participant ID for: {', '.join(missing)}"
+                used = list(ids.values())
+                same = sorted(label for label, pid in ids.items() if used.count(pid) > 1)
+                if same:
+                    return f"Participant IDs must differ: {', '.join(f'{label} {ids[label]}' for label in same)}"
 
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             slug = re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-")[:40]
@@ -233,8 +242,10 @@ class Hub:
             for did, d in armed.items():
                 key = d["label"]
                 members[did] = key
+                # an iPad that was a speaker before still remembers that participant's ID
+                speaker = participant_id(d.get("speaker")) if has_participant(d) else ""
                 meta["devices"][key] = {
-                    "device_id": did, "label": key, "speaker_id": (booking or {}).get("devices", {}).get(key, d.get("speaker", "")),
+                    "device_id": did, "label": key, "speaker_id": (booking or {}).get("devices", {}).get(key, speaker),
                     "sample_rate": d.get("sample_rate"), "channels": d.get("channels"),
                     "raw_file": f"{key}.f32", "wav_file": f"{key}.wav",
                     "mic": d.get("mic", ""), "clock_rtt_ms": d.get("rtt_ms"),
@@ -476,6 +487,12 @@ def clean_label(s) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "", str(s or ""))[:24]
 
 
+def participant_id(s) -> str:
+    """The three-letter participant ID in capitals, or "" if it is missing or malformed."""
+    s = str(s or "").strip()
+    return s.upper() if re.fullmatch(r"[A-Za-z]{3}", s) else ""
+
+
 def is_ai(label) -> bool:
     """'ai', 'ai2', 'ai-gemini', ... are AI-agent tracks, not people."""
     return bool(re.fullmatch(r"ai([-_0-9][A-Za-z0-9_-]*)?", str(label or "")))
@@ -483,6 +500,11 @@ def is_ai(label) -> bool:
 
 def is_speaker(label) -> bool:
     return bool(label) and label not in ("center", "lav") and not is_ai(label)
+
+
+def has_participant(d: dict) -> bool:
+    """A device that records one person. tools/loopback.py never does, whatever its name."""
+    return is_speaker(d.get("label")) and d.get("kind") != "loopback"
 
 
 # ---------------- HTTP routes ----------------

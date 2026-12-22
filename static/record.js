@@ -1,6 +1,7 @@
 import { Clock } from "./clock.js";
 const BUILD = "__BUILD__"; // replaced by the server; shown to the admin so stale pages are noticed
 import { EMOTIONS } from "./emotions.js";
+import { cleanParticipantId, isParticipantId } from "./participant.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -930,7 +931,13 @@ async function rearm() {
 $("mic").onchange = () => { store.set("mic", $("mic").value); store.set("micPick", $("mic").value ? "" : "default"); if (armed && !(rec && !rec.stopped)) rearm(); };
 $("label").oninput = () => { const v = cleanLabel($("label").value); if (v !== $("label").value) $("label").value = v; renderChips(); };
 $("label").onchange = () => { $("label").value = cleanLabel($("label").value) || "spk1"; store.set("label", $("label").value); renderChips(); };
-$("speaker").onchange = () => { store.set("speaker", $("speaker").value); };
+$("speaker").oninput = (e) => {
+  if (e.isComposing) return;   // a Japanese keyboard is still composing; cleaned on change
+  const v = cleanParticipantId($("speaker").value);
+  if (v !== $("speaker").value) $("speaker").value = v;
+  store.set("speaker", v);     // after a rewrite from script the browser may not fire "change"
+};
+$("speaker").onchange = () => { $("speaker").value = cleanParticipantId($("speaker").value); store.set("speaker", $("speaker").value); };
 $("camOn").checked = store.get("camOn") === "1";
 $("camSound").checked = store.get("camSound") === "1";
 $("camSound").onchange = () => store.set("camSound", $("camSound").checked ? "1" : "");
@@ -1018,6 +1025,8 @@ setInterval(() => {
   $("phint").style.visibility = recording || uploading ? "hidden" : "visible";
   document.body.classList.toggle("recording", recording);
   $("label").disabled = $("speaker").disabled = $("mic").disabled = $("camOn").disabled = $("camSound").disabled = recording;
+  // center, lav and AI devices record no single participant (rotSpeaker: a speaker iPad)
+  $("idWarn").style.display = rotSpeaker() && !isParticipantId($("speaker").value) && document.activeElement !== $("speaker") ? "" : "none";
   $("arm").disabled = recording || arming;
   $("arm").textContent = armed ? "Disarm" : arming ? "Arming…" : "Arm microphone";
   $("arm").className = armed ? "big ghost" : "big";

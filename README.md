@@ -67,13 +67,16 @@ Safari only allows the microphone over trusted HTTPS, so each device must trust 
 
 ## Running a session
 
-1. On each iPad, open `https://<laptop-ip>:8443/record`, type a device name (or tap a quick chip: S1–S4, Center, Lav),
+1. On each iPad, open `https://<laptop-ip>:8443/record`, type a device name (or tap a quick chip: S1–S4, Center, Lav)
+   and, on speaker iPads, the **participant ID** (exactly three letters, e.g. `ABC`; stored in capitals),
    tap **Arm microphone** and allow mic access. Then triple-click the Home button to start Guided Access.
 2. On the admin device (a phone or a Mac), open `https://<laptop-ip>:8443/control`. The big status shows
    whether everything is ready ("Ready", or "N to fix" with the reasons underneath).
    - **Tap a device row** to expand it: device name, participant ID, label language, participant view,
      Identify (flashes that iPad's screen). A coloured dot and a few flags show its state; a flag only
      appears when something is wrong.
+   - **Participant IDs are required**: recording does not start until every armed speaker device has its own.
+     Center, lav and AI devices don't need one, and [scheduled sessions](docs/schedule.md) use the scheduler's IDs.
    - **Mics toward participant** (Speaker iPads card) is optional. The iPad's microphone is on its top edge, so with
      it on, every speaker iPad asks the participant to tap **Start** (allow motion access once) and turn the iPad
      around. A live drawing follows the turn and shows a green ✓ when the mic edge faces them, then the screen

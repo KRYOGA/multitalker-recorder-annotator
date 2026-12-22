@@ -217,7 +217,7 @@ class CompatibilityTests(IsolatedAsyncioTestCase):
                 self.assertIsNone(server.schedule.configure(root))
             with patch.object(server, "REC_DIR", root), patch.object(server.app.state, "schedule", None):
                 hub = server.Hub()
-                hub.devices["one"] = dict(label="spk1", speaker="S1", ws=AsyncMock(),
+                hub.devices["one"] = dict(label="spk1", speaker="abc", ws=AsyncMock(),
                                           armed=True, sample_rate=16000, channels=1)
                 self.assertFalse(hub.state()["scheduleEnabled"])
                 self.assertIsNone(await hub.start("manual", "B", ""))
@@ -227,9 +227,36 @@ class CompatibilityTests(IsolatedAsyncioTestCase):
                 await hub.device_finished("one", sid, 160, [])
                 meta = json.loads((root / sid / "session.json").read_text())
                 self.assertNotIn("schedule", meta)
-                self.assertEqual(meta["devices"]["spk1"]["speaker_id"], "S1")
+                self.assertEqual(meta["devices"]["spk1"]["speaker_id"], "ABC")
                 self.assertTrue((root / sid / "spk1.wav").is_file())
                 self.assertFalse((root / ".schedule").exists())
+
+    async def test_manual_recording_needs_participant_ids(self):
+        with TemporaryDirectory() as directory, patch.object(server, "REC_DIR", Path(directory)), \
+             patch.object(server.app.state, "schedule", None):
+            hub = server.Hub()
+            for label in ["spk1", "spk2", "center", "lav", "ai"]:
+                hub.devices[label] = dict(label=label, ws=AsyncMock(), armed=True, sample_rate=16000, channels=1)
+            hub.devices["spk1"]["speaker"] = "ABC"
+            for bad in (None, "", "AB", "ABCD", "S01", "A C", "あいう", "aß"):
+                hub.devices["spk2"]["speaker"] = bad
+                error = await hub.start("", "B", "")
+                self.assertIn("participant ID for: spk2", error or "", bad)
+                self.assertIsNone(hub.session)
+            self.assertEqual(list(Path(directory).iterdir()), [])  # nothing was created
+            hub.devices["spk2"]["speaker"] = "abc"
+            self.assertEqual(await hub.start("", "B", ""), "Participant IDs must differ: spk1 ABC, spk2 ABC")
+            hub.devices["spk2"]["speaker"] = "def"
+            # left over from when these iPads were speakers: not saved, and no clash with spk1
+            hub.devices["ai"]["speaker"] = hub.devices["center"]["speaker"] = "ABC"
+            hub.devices["laptop"] = dict(label="laptop", kind="loopback", speaker="", ws=AsyncMock(),
+                                         armed=True, sample_rate=16000, channels=2)
+            self.assertIsNone(await hub.start("", "B", ""))
+            devices = hub.session["meta"]["devices"]
+            self.assertEqual({k: d["speaker_id"] for k, d in devices.items()},
+                             {"spk1": "ABC", "spk2": "DEF", "center": "", "lav": "", "ai": "", "laptop": ""})
+            for f in hub.session["files"].values():
+                f.close()
 
     def test_root_paths_and_opt_in(self):
         import tools.init_schedule as init
