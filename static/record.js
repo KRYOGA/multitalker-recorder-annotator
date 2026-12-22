@@ -212,6 +212,7 @@ function describe() {
     sample_rate: sampleRate, channels, mic: micLabel, ua: navigator.userAgent,
     participant: document.body.classList.contains("participant"), lang, build: BUILD,
     camera: camStream ? "on" : camError ? "error" : "off", cam: camLabel,
+    cam_wanted: $("camOn").checked,   // the server expects a video even if the camera failed or is still opening
   };
 }
 
@@ -278,6 +279,8 @@ async function openCamera() {
 }
 
 function closeCamera() {
+  // Switched off or lost during a take: the video ends here (with sound on, the recorder would go on without a picture).
+  if (camStream && vrec && !vrec.stopped) vrec.events.push({ type: "camera_closed", server_ms: clock.serverNow() });
   if (camStream) camStream.getTracks().forEach((t) => { t.onended = t.onmute = t.onunmute = null; t.stop(); });
   camStream = null; camLabel = ""; camError = "";
   $("camPreview").srcObject = null;
@@ -322,7 +325,10 @@ function startVideo(sid) {
     v.bytes += e.data.size;
     vpump();
   };
-  v.mr.onstop = () => { v.done = true; obSaveMeta(); checkFinished(); };
+  v.mr.onstop = () => {
+    if (!v.stopped) v.events.push({ type: "stopped_early", server_ms: clock.serverNow() });
+    v.done = true; obSaveMeta(); checkFinished();
+  };
   v.mr.onerror = (e) => v.events.push({ type: "error", server_ms: clock.serverNow(), message: String((e.error && e.error.message) || e.error || "") });
   v.mr.start(VIDEO_SLICE_MS);
 }

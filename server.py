@@ -105,6 +105,9 @@ def ai_agents_public() -> list[dict]:
             for k, a in load_ai_config().get("agents", {}).items()]
 
 
+# iPad video events after which the file does not cover the whole take
+VIDEO_CUT = {"upload_refused", "camera_ended", "camera_closed", "stopped_early", "no_stop_event", "error"}
+
 AI_SCENARIOS = ("none", "room", "laptop", "api")
 
 
@@ -261,7 +264,10 @@ class Hub:
                     dev["channel_names"] = d["channel_names"]
                 if d.get("chirp_channel") is not None:
                     dev["chirp_channel"] = d["chirp_channel"]
-                if d.get("camera") == "on":
+                # "Face video" is on, even if the camera failed or is still opening: without this a lost video
+                # would look like an audio-only recording. Pages from before cam_wanted only report `camera`.
+                dev["video_expected"] = bool(d.get("cam_wanted")) or d.get("camera") in ("on", "error")
+                if dev["video_expected"]:
                     # face video: the file is named once the first chunk says which format it is
                     dev["video"] = {"file": None, "mime": None, "camera": d.get("cam", ""), "complete": False}
                 if scenario == "api" and did == ai_devs[0]:
@@ -321,12 +327,18 @@ class Hub:
             dev["ai_turns"] = ai_turns
         if "video" in dev:
             # the iPad sends "finished" only after the server confirmed every video chunk
-            self._close_video(did)
-            if isinstance(video, dict):
+            # (or refused one: then fewer chunks arrived than it recorded)
+            received = self._close_video(did)
+            video = video if isinstance(video, dict) else {}
+            if video:
                 dev["video"].update({k: video.get(k) for k in (
                     "mime", "chunks", "bytes", "slice_ms", "start_frame", "start_server_ms",
                     "width", "height", "frame_rate", "events")})
-            dev["video"]["complete"] = bool(dev["video"]["file"])
+            chunks, vevents = video.get("chunks"), video.get("events")
+            dev["video"]["complete"] = bool(
+                dev["video"]["file"] and isinstance(chunks, int) and 0 < chunks <= received
+                and not any(isinstance(e, dict) and e.get("type") in VIDEO_CUT
+                            for e in (vevents if isinstance(vevents, list) else [])))
         f = s["files"].pop(did)
         f.flush()
         f.close()
@@ -366,7 +378,9 @@ class Hub:
         self._save_meta()
         if "schedule" in s["meta"]:
             try:
-                app.state.schedule.saved(s["meta"])
+                problems = app.state.schedule.saved(s["meta"])
+                if problems:
+                    await self.to_admins({"type": "error", "text": "Re-record this take. " + "; ".join(problems)})
             except OSError:
                 await self.to_admins({"type": "error", "text": "Audio saved. Register result manually in Schedule Manager."})
         self.last_session = s["meta"]["session_id"]
@@ -437,10 +451,13 @@ class Hub:
         st["next"] += 1
         return "ok"
 
-    def _close_video(self, did: str) -> None:
+    def _close_video(self, did: str) -> int:
+        """Close the device's video file; returns how many chunks were written to it."""
         st = self.session["vfiles"].pop(did, None) if self.session else None
-        if st:
-            st["f"].close()
+        if not st:
+            return 0
+        st["f"].close()
+        return st["next"]
 
 
 hub = Hub()

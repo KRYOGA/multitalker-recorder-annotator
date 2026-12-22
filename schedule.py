@@ -84,6 +84,52 @@ def valid_take(item):
             and isinstance(item.get("body"), dict) and isinstance(item["body"].get("recordingId"), str))
 
 
+def video_problem(dev, folder):
+    """Why this device's face video cannot be used, or None (also when it was not meant to film)."""
+    if not dev.get("video_expected", "video" in dev):   # session.json from before video_expected: "video" says it
+        return None
+    video = dev.get("video")
+    if not isinstance(video, dict):
+        return "video metadata missing"
+    name = video.get("file")
+    if not isinstance(name, str) or not name:
+        return "no video was recorded"
+    try:
+        size = (folder / name).stat().st_size
+    except (OSError, ValueError):
+        return f"video file {name} is missing"
+    if not size:
+        return f"video file {name} is empty"
+    if video.get("incomplete") or video.get("complete") is not True:
+        return f"video {name} is incomplete"
+    return None
+
+
+def take_problems(meta, folder):
+    """Reasons why a take must be recorded again, naming the device; empty if it can be completed."""
+    problems = [] if meta.get("stopped_at_ms") else ["Session was saved without being stopped"]
+    devices = meta.get("devices")
+    if not isinstance(devices, dict):
+        return problems + ["Device metadata missing"]
+    for label, dev in devices.items():
+        if not isinstance(dev, dict):
+            problems.append(f"{label}: device metadata missing")
+            continue
+        if dev.get("incomplete"):
+            problems.append(f"{label}: recording did not finish")
+        if not dev.get("frames"):
+            problems.append(f"{label}: no audio")
+        # A page reload on an iPad ends its recording; only the part before the reload was uploaded.
+        events = dev.get("events")
+        if any(isinstance(e, dict) and e.get("type") == "page_reloaded"
+               for e in (events if isinstance(events, list) else [])):
+            problems.append(f"{label}: page reloaded during the session")
+        video = video_problem(dev, folder)
+        if video:
+            problems.append(f"{label}: {video}")
+    return problems
+
+
 class Schedule:
     def __init__(self, root: Path, url: str, token: str, control_key: str):
         self.url = url.rstrip("/")
@@ -95,6 +141,7 @@ class Schedule:
             raise ValueError("Set separate RECORDER_API_TOKEN (32+) and RECORDER_CONTROL_KEY (16+)")
         self.token = token
         self.key = control_key
+        self.recordings = root
         self.root = root / ".schedule" / hashlib.sha256(self.url.encode()).hexdigest()[:16]
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.wake = asyncio.Event()
@@ -156,19 +203,31 @@ class Schedule:
         return {**row, "participants": ids, "devices": dict(zip(expected, ids)), "scheduler": self.root.name}
 
     def saved(self, meta):
+        """Write the take file for review. Returns the reasons why it cannot be completed, if any."""
         row = meta["schedule"]
         end = meta["stopped_at_ms"] or meta["closed_at_ms"]
         sid = meta["session_id"]
+        problems = take_problems(meta, self.recordings / sid)
         write(self.root / f"take-{sid}.json", {
             "sessionId": row["sessionId"], "state": "review",
-            # A page reload on an iPad ends its recording; only the part before the reload was uploaded.
-            "incomplete": not meta["stopped_at_ms"] or any(
-                d.get("incomplete") or not d.get("frames") or any(
-                    isinstance(e, dict) and e.get("type") == "page_reloaded" for e in d.get("events") or [])
-                for d in meta["devices"].values()),
+            "incomplete": bool(problems), "problems": problems,
             "body": {"recordingId": sid, "startTime": row["startTime"], "version": row["version"],
                      "durationSeconds": max(0, round((end - meta["started_at_ms"]) / 1000))},
         })
+        return problems
+
+    def recheck(self, item):
+        """Check a take in review against the recording as it is on disk now: a file may be gone since it
+        was saved, or the take file may be from a version that did not check the video."""
+        folder = self.recordings / item["body"]["recordingId"]
+        try:
+            meta = read(folder / "session.json")
+        except (OSError, ValueError):
+            meta = None
+        problems = take_problems(meta, folder) if isinstance(meta, dict) else ["session.json is missing or unreadable"]
+        if not problems and item.get("incomplete", True):
+            problems = item.get("problems") or ["Recording was saved as incomplete"]
+        return {**item, "incomplete": bool(problems), "problems": problems}
 
     def recover(self, rec_dir: Path):
         """Recreate take files for closed scheduled sessions whose take was never written."""
@@ -198,7 +257,8 @@ class Schedule:
     def results(self):
         items = [item for _, item in self.takes()][::-1]  # newest first
         recent = {id(item) for item in [item for item in items if item["state"] == "sent"][:3]}
-        return [item for item in items if item["state"] != "sent" or id(item) in recent]
+        return [self.recheck(item) if item["state"] == "review" else item
+                for item in items if item["state"] != "sent" or id(item) in recent]
 
     def queue(self, sid, status):
         if not SID.fullmatch(sid) or status not in ("completed", "retry"):
@@ -210,8 +270,12 @@ class Schedule:
             item = None
         if item is None:
             raise HTTPException(404, "Unknown take")
-        if item["state"] != "review" or (item.get("incomplete", True) and status == "completed"):
+        if item["state"] != "review":
             raise HTTPException(409, "Cannot submit this result")
+        if status == "completed":
+            item = self.recheck(item)
+            if item["incomplete"]:
+                raise HTTPException(409, "Cannot complete this take. " + "; ".join(item["problems"]))
         item["body"]["status"] = status
         item["state"] = "pending"
         write(path, item)
