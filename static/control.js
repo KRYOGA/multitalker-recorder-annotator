@@ -362,30 +362,12 @@ const isSpk = (l) => !!l && l !== "center" && l !== "lav" && !isAi(l);
 const posRank = (l) => { const i = POS.findIndex(([v]) => v === l); return i < 0 ? 99 : i; };
 
 function makeRow(d) {
-  const wrap = document.createElement("div");
-  wrap.className = "devwrap";
-  wrap.innerHTML = `
-    <div class="dev">
-      <div class="devhead">
-        <span class="dot"></span>
-        <div class="devname"><b class="title"></b><small class="who"></small></div>
-        <div class="devmeter"><div class="meter"><div></div></div></div>
-        <div class="devflags"></div>
-        <span class="chev">›</span>
-      </div>
-      <div class="devpanel" hidden>
-        <input class="lbl" placeholder="Device name (e.g. spk1, alice)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="24">
-        <div class="chips pos">${POS.map(([v, t]) => `<button class="chip" data-pos="${v}">${t}</button>`).join("")}</div>
-        <input class="spk" placeholder="Participant ID (3 letters, e.g. ABC)" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="3">
-        <div class="row">
-          <div class="seg lg"><button data-lang="ja">日本語</button><button data-lang="en">English</button></div>
-          <span class="grow"></span><span class="muted">Participant view</span>
-          <span class="switch"><input type="checkbox" class="pv"><i></i></span>
-        </div>
-        <div class="row"><button class="ghost small ident">Identify</button><button class="ghost small disarm" hidden>Disarm</button><button class="danger small rm" hidden>Remove</button>
-          <span class="muted grow info" style="text-align:right"></span></div>
-      </div>
-    </div>`;
+  const wrap = $("devRow").content.firstElementChild.cloneNode(true);   // markup: <template> in control.html
+  for (const [v, t] of POS) {
+    const b = document.createElement("button");
+    b.className = "chip"; b.dataset.pos = v; b.textContent = t;
+    wrap.querySelector(".pos").append(b);
+  }
   const dev = wrap.querySelector(".dev"), head = wrap.querySelector(".devhead"), panel = wrap.querySelector(".devpanel");
   let justSwiped = false;
   head.onclick = () => {
