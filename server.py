@@ -124,7 +124,7 @@ class Hub:
     def public_devices(self) -> list[dict]:
         out = []
         for did, d in self.devices.items():
-            out.append({k: v for k, v in d.items() if k not in ("ws",)} | {"id": did})
+            out.append({k: v for k, v in d.items() if k not in ("ws", "assign")} | {"id": did})
         return sorted(out, key=lambda d: d.get("label", ""))
 
     def state(self) -> dict:
@@ -208,6 +208,19 @@ class Hub:
                 except HTTPException as exc:
                     return exc.detail
                 name = f"{booking['team']}_{booking['sessionNumber']:02d}_{booking['sessionId']}"
+            else:   # scheduled sessions take their participant IDs from the scheduler
+                ids = {d["label"]: participant_id(d.get("speaker")) for d in armed.values() if has_participant(d)}
+                missing = sorted(label for label, pid in ids.items() if not pid)
+                if missing:
+                    return f"Set a three-letter participant ID for: {', '.join(missing)}"
+                used = list(ids.values())
+                same = sorted(label for label, pid in ids.items() if used.count(pid) > 1)
+                if same:
+                    return f"Participant IDs must differ: {', '.join(f'{label} {ids[label]}' for label in same)}"
+                # tools/ look a speaker up by device name or by ID, so one must not mean two devices
+                clash = sorted(pid for label, pid in ids.items() if pid != label and pid in labels)
+                if clash:
+                    return f"Participant ID is also another device's name: {', '.join(clash)}"
 
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             slug = re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-")[:40]
@@ -233,8 +246,10 @@ class Hub:
             for did, d in armed.items():
                 key = d["label"]
                 members[did] = key
+                # an iPad that was a speaker before still remembers that participant's ID
+                speaker = participant_id(d.get("speaker")) if has_participant(d) else ""
                 meta["devices"][key] = {
-                    "device_id": did, "label": key, "speaker_id": (booking or {}).get("devices", {}).get(key, d.get("speaker", "")),
+                    "device_id": did, "label": key, "speaker_id": (booking or {}).get("devices", {}).get(key, speaker),
                     "sample_rate": d.get("sample_rate"), "channels": d.get("channels"),
                     "raw_file": f"{key}.f32", "wav_file": f"{key}.wav",
                     "mic": d.get("mic", ""), "clock_rtt_ms": d.get("rtt_ms"),
@@ -473,7 +488,16 @@ async def update_checker(repo: str, branch: str) -> None:
 
 def clean_label(s) -> str:
     """Device names are free text but end up in file names, so keep them filesystem-safe."""
-    return re.sub(r"[^A-Za-z0-9_-]+", "", str(s or ""))[:24]
+    label = re.sub(r"[^A-Za-z0-9_-]+", "", str(s or ""))[:24]
+    low = label.lower()
+    # "Center", "LAV" and "AI" mean the special devices; "Ai" stays a person's name (roleLabel in static/participant.js)
+    return low if low in ("center", "lav") or (label.startswith("AI") and is_ai(low)) else label
+
+
+def participant_id(s) -> str:
+    """The three-letter participant ID in capitals, or "" if it is missing or malformed."""
+    s = str(s or "").strip()
+    return s.upper() if re.fullmatch(r"[A-Za-z]{3}", s) else ""
 
 
 def is_ai(label) -> bool:
@@ -483,6 +507,11 @@ def is_ai(label) -> bool:
 
 def is_speaker(label) -> bool:
     return bool(label) and label not in ("center", "lav") and not is_ai(label)
+
+
+def has_participant(d: dict) -> bool:
+    """A device that records one person. tools/loopback.py never does, whatever its name."""
+    return is_speaker(d.get("label")) and d.get("kind") != "loopback"
 
 
 # ---------------- HTTP routes ----------------
@@ -574,16 +603,22 @@ async def ws_endpoint(ws: WebSocket):
                 else:
                     did = m["id"]
                     old = hub.devices.get(did, {})
+                    pending = old.pop("assign", None)   # set by the admin while this device was offline
+                    m |= pending or {}
                     m["label"] = clean_label(m.get("label")) or "device"
                     await ws.send_text(json.dumps({"type": "rotate", "on": hub.rotate, "epoch": hub.rotate_epoch}))
                     hub.devices[did] = old | {k: v for k, v in m.items() if k not in ("type", "role", "id")} \
                         | {"ws": ws, "online": True}
+                    if pending:
+                        await ws.send_text(json.dumps({"type": "assign", **pending}))
                     s = hub.session
                     # Reconnect during a session: tell the device which session is live.
                     if s and did in s["members"] and did not in s["finished"]:
                         await ws.send_text(json.dumps({"type": "resume", "sid": s["meta"]["session_id"],
                                                        "state": s["state"]}))
             elif t == "status" and role == "device":
+                if "label" in m:
+                    m["label"] = clean_label(m["label"]) or "device"
                 hub.devices.setdefault(did, {}).update({k: v for k, v in m.items() if k != "type"})
             elif t == "finished" and role == "device":
                 await hub.device_finished(did, m.get("sid"), m["frames"], m.get("events", []),
@@ -668,8 +703,16 @@ async def ws_endpoint(ws: WebSocket):
                     upd = {k: m[k] for k in ("label", "speaker") if k in m}
                     if "label" in upd:
                         upd["label"] = clean_label(upd["label"]) or "device"
-                    hub.devices[m["id"]].update(upd)
-                    await hub.to_device(m["id"], {"type": "assign", **upd})
+                    d, s = hub.devices[m["id"]], hub.session
+                    if s and s["state"] == "recording" and m["id"] in s["members"]:
+                        # session.json keeps the name and ID from the start; the iPad ignores changes too
+                        await ws.send_text(json.dumps({"type": "error", "text": "Device is recording; change its name or participant ID after the session."}))
+                        continue
+                    d.update(upd)
+                    if d.get("ws"):
+                        await hub.to_device(m["id"], {"type": "assign", **upd})
+                    else:
+                        d["assign"] = d.get("assign", {}) | upd   # delivered when it reconnects
     except WebSocketDisconnect:
         pass
     finally:
