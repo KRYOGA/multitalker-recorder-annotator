@@ -7,7 +7,7 @@ const env = {
   PREVIEW_DB_HOST: "ep-dev.example.neon.tech",
   PRODUCTION_DB_HOST: "ep-prod.example.neon.tech",
   DIRECT_URL:
-    "postgresql://ci:test@ep-dev.example.neon.tech/db?sslmode=require",
+    "postgresql://ci:test@ep-dev.example.neon.tech/db?sslmode=verify-full",
 };
 const runtime = {
   DATABASE_URL: env.DIRECT_URL.replace("dev.", "dev-pooler."),
@@ -36,6 +36,7 @@ test("reject wrong branch, shared hosts, secrets and URL overrides", () => {
     { GITHUB_REF: "refs/heads/main" },
     { DIRECT_URL: env.DIRECT_URL.replace("ep-dev", "ep-prod") },
     { PRODUCTION_DB_HOST: env.PREVIEW_DB_HOST },
+    { DIRECT_URL: env.DIRECT_URL.replace("sslmode=verify-full", "sslmode=require") },
     { DIRECT_URL: env.DIRECT_URL + "&host=elsewhere" },
     { DIRECT_URL: env.DIRECT_URL + "&sslmode=disable" },
   ]) {

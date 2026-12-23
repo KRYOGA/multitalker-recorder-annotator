@@ -33,7 +33,7 @@ For private repositories, the availability of [Rulesets](https://docs.github.com
 <description>
 
 - Prepare separate Neon endpoints as described in the [production setup plan](deployment.md). Never copy real data into Preview. Set Node.js on Vercel to 22.x.
-- Register `DATABASE_URL` (pooled connection), `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, and `ADMIN_EMAILS` for both Vercel Preview and Production. Use per-environment values that the CLI's [vercel pull](https://vercel.com/docs/cli/pull) can fetch. Give Preview a fixed URL and register a Google callback URI for each environment.
+- Register `DATABASE_URL` (pooled connection), `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, and `ADMIN_EMAILS` for both Vercel Preview and Production. Use per-environment values that the CLI's [vercel pull](https://vercel.com/docs/cli/pull) can fetch. Give Preview a fixed URL, set it in the GitHub repository variable `SCHEDULE_PREVIEW_URL` (e.g. `https://preview.schedule.example.org`, bare HTTPS origin with no path or credentials), and register a Google callback URI for each environment. Each Preview deployment is aliased to `SCHEDULE_PREVIEW_URL` automatically.
 - Avoid running alongside automatic Git deployments. To prevent a release on the initial import, create the Vercel project without connecting Git first. [vercel.json](../vercel.json) also disables [automatic Git deployments](https://vercel.com/docs/project-configuration/git-configuration). All releases go through the Actions [build and deploy](https://vercel.com/docs/cli/build) path.
 - Create `preview` and `production` in GitHub Environments, allowing only `dev` and only `main` respectively. Register the following values in each Environment's Secrets. Do not share production credentials across the whole repository.
 
@@ -41,7 +41,7 @@ For private repositories, the availability of [Rulesets](https://docs.github.com
 | --- | --- |
 | `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Owner ID and project ID of the deployment target |
 | `VERCEL_TOKEN` | CLI token for the target environment. To isolate permissions, also separate the Vercel projects and token scopes |
-| `DIRECT_URL` | Direct connection URL of the target Neon DB. Use the standard URL with `sslmode=require` |
+| `DIRECT_URL` | Direct connection URL of the target Neon DB. Use the standard URL with `sslmode=verify-full` |
 | `BACKUP_PUBLIC_KEY` | production only. A single ASCII-armored GPG public key usable for encryption. Never register the private key on GitHub |
 
 Set `PREVIEW_DB_HOST` and `PRODUCTION_DB_HOST` as repository variables. Enter only the direct-connection hostname for each, e.g. `ep-preview.example.neon.tech`. The job stops before updating the DB if the hosts are the same, the branch is wrong, or the target DB name or pooled host does not match.

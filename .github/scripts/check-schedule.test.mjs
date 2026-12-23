@@ -12,21 +12,52 @@ test("validate public and protected candidate origins", () => {
   }
 });
 test("public checks send no secret and do not follow redirects", async () => {
+  const expectedUrls = [
+    base + "/api/health",
+    base + "/api/auth/providers",
+    base + "/login",
+  ];
   const replies = [Response.json({ status: "ok" }), Response.json({ google: { id: "google" } }),
     new Response("Recording Schedule Manager")];
   await check(base, undefined, async (url, options) => {
     assert.deepEqual(options.headers, {});
     assert.equal(options.redirect, "error");
-    assert.ok(url.startsWith(base + "/"));
+    assert.equal(url, expectedUrls.shift());
     return replies.shift();
   });
+  assert.equal(expectedUrls.length, 0);
   assert.equal(replies.length, 0);
 });
 test("fail closed on outages, invalid providers and login redirects", async () => {
-  for (const replies of [
-    [new Response(null, { status: 503 })],
-    [Response.json({ status: "ok" }), Response.json({})],
-    [Response.json({ status: "ok" }), Response.json({ google: { id: "google" } }),
-      new Response(null, { status: 302 })],
-  ]) await assert.rejects(check(base, undefined, async () => replies.shift()));
+  for (const { replies, expectedUrls, expectedError } of [
+    {
+      replies: [new Response(null, { status: 503 })],
+      expectedUrls: [base + "/api/health"],
+      expectedError: { message: "/api/health HTTP 503" },
+    },
+    {
+      replies: [Response.json({ status: "ok" }), Response.json({})],
+      expectedUrls: [base + "/api/health", base + "/api/auth/providers"],
+      expectedError: { message: "Unexpected response from /api/auth/providers" },
+    },
+    {
+      replies: [
+        Response.json({ status: "ok" }),
+        Response.json({ google: { id: "google" } }),
+        new Response(null, { status: 302 }),
+      ],
+      expectedUrls: [base + "/api/health", base + "/api/auth/providers", base + "/login"],
+      expectedError: { message: "/login HTTP 302" },
+    },
+  ]) {
+    await assert.rejects(
+      check(base, undefined, async (url) => {
+        assert.equal(url, expectedUrls.shift());
+        return replies.shift();
+      }),
+      expectedError,
+    );
+    assert.equal(expectedUrls.length, 0);
+    assert.equal(replies.length, 0);
+  }
 });

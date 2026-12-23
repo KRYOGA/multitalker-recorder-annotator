@@ -22,6 +22,8 @@ jobs:
         working-directory: .
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -91,6 +93,8 @@ jobs:
   deploy:
     name: Deploy
     needs: [check, recorder]
+    outputs:
+      promoted: ${{ steps.promote.outputs.promoted }}
     if: >-
       github.event_name != 'pull_request' && needs.check.outputs.schedule_changed == 'true' &&
       ((github.ref == 'refs/heads/dev' && vars.PREVIEW_CD == 'true') ||
@@ -121,20 +125,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ../.github/scripts/check-tip.sh
+      - name: Validate preview origin
+        if: github.ref == 'refs/heads/dev'
+        env:
+          SCHEDULE_URL: ${{ vars.SCHEDULE_PREVIEW_URL }}
+        run: node ../.github/scripts/check-schedule.mjs --validate
       - name: Validate production origin before changing the database
         if: github.ref == 'refs/heads/main'
         env:
           SCHEDULE_URL: ${{ vars.SCHEDULE_PRODUCTION_URL }}
         run: node ../.github/scripts/check-schedule.mjs --validate
-      - name: Prepare Vercel CLI and pull target settings
+      - name: Install Vercel CLI
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund vercel@69.2.0
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Pull target settings
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           set -euo pipefail
           : "${VERCEL_ORG_ID:?}" "${VERCEL_PROJECT_ID:?}" "${VERCEL_TOKEN:?}"
-          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund vercel@69.2.0
-          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/cli/node_modules/.bin/vercel" pull --yes --environment="$TARGET" --token="$VERCEL_TOKEN"
+          vercel pull --yes --environment="$TARGET" --token="$VERCEL_TOKEN"
       - name: Verify Neon endpoint and runtime settings
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
@@ -172,11 +184,17 @@ jobs:
         id: stage
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          SCHEDULE_PREVIEW_URL: ${{ vars.SCHEDULE_PREVIEW_URL }}
         run: |
           set -euo pipefail
           flags=()
           if [[ "$TARGET" == production ]]; then flags+=(--prod --skip-domain); fi
           url=$(vercel deploy --prebuilt "${flags[@]}" --token="$VERCEL_TOKEN")
+          if [[ "$TARGET" == preview ]]; then
+            preview_host="${SCHEDULE_PREVIEW_URL#https://}"
+            vercel alias set "$url" "$preview_host" --token="$VERCEL_TOKEN"
+            echo "Assigned preview $GITHUB_SHA ($url) to $SCHEDULE_PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Built $GITHUB_SHA at $url" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify production candidate before switching traffic
@@ -186,6 +204,7 @@ jobs:
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: node ../.github/scripts/check-schedule.mjs --candidate
       - name: Switch traffic and verify the public URL
+        id: promote
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,9 +213,16 @@ jobs:
           SCHEDULE_URL: ${{ vars.SCHEDULE_PRODUCTION_URL }}
         run: |
           set -euo pipefail
-          bash ../.github/scripts/check-tip.sh
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped promotion because $GITHUB_REF_NAME moved to $tip." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping promotion for superseded commit $GITHUB_SHA (current tip: $tip)."
+            exit 0
+          fi
           vercel promote "$CANDIDATE" --yes --token="$VERCEL_TOKEN"
           node ../.github/scripts/check-schedule.mjs
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
           echo "Verified $GITHUB_SHA at $SCHEDULE_URL" >> "$GITHUB_STEP_SUMMARY"
 
   release:
@@ -205,7 +231,7 @@ jobs:
         working-directory: .
     name: Tag production
     needs: deploy
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.deploy.outputs.promoted == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -219,5 +245,12 @@ jobs:
           tag="production-${GITHUB_SHA:0:12}"
           api="repos/$GITHUB_REPOSITORY/git"
           if ! gh api "$api/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null; then
-            test "$(gh api "$api/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+            object_type=$(gh api "$api/ref/tags/$tag" --jq .object.type)
+            object_sha=$(gh api "$api/ref/tags/$tag" --jq .object.sha)
+            while [[ "$object_type" == "tag" ]]; do
+              tag_obj=$(gh api "$api/tags/$object_sha")
+              object_type=$(jq -r .object.type <<< "$tag_obj")
+              object_sha=$(jq -r .object.sha <<< "$tag_obj")
+            done
+            test "$object_sha" = "$GITHUB_SHA"
           fi

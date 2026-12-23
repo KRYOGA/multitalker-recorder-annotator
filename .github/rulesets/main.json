@@ -24,7 +24,8 @@
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "recording-check", "integration_id": 15368 }
+          { "context": "recording-check", "integration_id": 15368 },
+          { "context": "Recorder", "integration_id": 15368 }
         ]
       }
     }
