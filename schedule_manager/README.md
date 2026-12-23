@@ -68,6 +68,16 @@ The admin sets the project's start and end dates and registers speakers and fixe
 
 Admin-only operations and data access are also checked on the server side. An admin who joins a session as a speaker cannot also be its attending admin.
 
+## Sign-in for the annotation tool
+
+The annotation tool (human-ai-lab/multitalker-annotator) uses this app's Google login. Google credentials never leave this app.
+
+1. The annotation tool sends the user to `GET /annotator/launch?return=<annotator>/auth/callback&state=<random>`.
+2. If the user is not logged in, they go through the login screen and come back. Only when the role is annotator or admin, the user is redirected to `return` with `?token=…&state=…` appended.
+3. The token is an HS256 JWT valid for 60 seconds. It contains `sub` (user ID), `email`, `name`, `role`, `aud` (the annotation tool's public URL), `nonce` (the received `state`) and `jti` (a unique ID per token).
+
+`return` is accepted only when it exactly matches an entry of the ANNOTATOR_RETURN_URLS environment variable. The signing key ANNOTATOR_AUTH_SECRET must be a dedicated value of at least 32 characters, shared with the annotation tool. Without this configuration, the endpoint returns 503.
+
 ## Scheduling flow
 
 1. The admin creates the recording plan and assigns a topic to each session.
