@@ -58,11 +58,11 @@ The admin sets the project's start and end dates and registers speakers and fixe
 
 ## Users and authentication
 
-- There are two kinds of users: 「参加者」 (participant) and 「管理者」 (admin).
+- There are three kinds of users: 「参加者」 (participant), 「アノテーター」 (annotator) and 「管理者」 (admin). In this app an annotator has the same permissions as a participant, and can additionally sign in to the annotation tool (human-ai-lab/multitalker-annotator).
 - Users log in with a Google account (Gmail) via Auth.js / Google OAuth.
 - Anyone with the URL can log in with a Google account and is automatically registered as a participant on first login.
 - Admins can add members to teams in advance by entering their Gmail address, even before the member's first login. The account is linked automatically when that person logs in with Google.
-- Initial admins are specified via an environment variable. Existing admins can promote other users to admin from the admin screens.
+- Initial admins are specified via an environment variable. Existing admins can change other users' roles (participant, annotator, admin) from the admin screens.
 - Admins can also join Recordings as participants and register their availability.
 - Because the app is meant for use within the research team, participants (non-admins) can also view all Recordings, other participants' names, and candidate times. However, only admins can create, edit, confirm, change, cancel, or call off a Recording, grant admin rights, or use the admin screens.
 
