@@ -110,7 +110,23 @@ export const recordingPayloadSchema = z
   });
 
 export const updateUserRoleSchema = z.object({
-  role: z.enum(["PARTICIPANT", "ADMIN"]),
+  role: z.enum(["PENDING", "PARTICIPANT", "ADMIN"]),
+});
+
+export const createUserSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("有効なメールアドレスを入力してください。"),
+  name: z
+    .string()
+    .trim()
+    .max(80, "名前は80文字以内で入力してください。")
+    .nullable()
+    .optional()
+    .transform((val) => (val ? val : null)),
+  role: z.enum(["PENDING", "PARTICIPANT", "ADMIN"]).default("PARTICIPANT"),
 });
 
 export const confirmBookingSchema = z.object({

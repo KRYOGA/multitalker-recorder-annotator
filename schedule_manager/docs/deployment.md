@@ -28,9 +28,9 @@ The admin's recording plan screen recalculates every 30 seconds while it is disp
 
 ## Deciding who can access the app
 
-Under the current requirements, anyone who successfully logs in with Google is registered as a participant and can view all Recordings and other participants' names. **Sharing the URL only within the team does not restrict viewers to the team.** `ADMIN_EMAILS` designates admins; it is not an allowlist for participants.
+New Google accounts that are neither listed in `ADMIN_EMAILS` nor pre-registered by an admin are created with the `PENDING` role. Pending users are redirected to `/pending` and blocked from viewing Recordings, participant names, teams, topics, and protected APIs until an admin approves them from `/admin`.
 
-Before entering real data, the research team must decide whether this access scope is acceptable. To restrict access to members, update the requirements in the README and implement controls such as invitations and access revocation before publishing.
+Admins can pre-register users (email, optional name, and initial role) from `/admin` independently of the 7-speaker team limit. Once approved as `PARTICIPANT`, users can view all Recordings and other participants' names. `ADMIN_EMAILS` designates initial admins (and cannot be demoted from the UI).
 
 <details>
 <summary>1. Prepare the production database and environment variables</summary>

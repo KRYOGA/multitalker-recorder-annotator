@@ -49,7 +49,7 @@ export default async function AdminPage() {
               管理メニュー・権限管理
             </h1>
             <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              登録済みユーザーのロール管理（管理者への昇格）やRecordingの作成を行えます。
+              ユーザーの事前登録、承認待ちユーザーの承認、ロール管理やRecordingの作成を行えます。
             </p>
           </div>
 

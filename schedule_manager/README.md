@@ -58,13 +58,13 @@ The admin sets the project's start and end dates and registers speakers and fixe
 
 ## Users and authentication
 
-- There are two kinds of users: 「参加者」 (participant) and 「管理者」 (admin).
+- There are three kinds of users: 「承認待ち」 (`PENDING`), 「参加者」 (`PARTICIPANT`), and 「管理者」 (`ADMIN`).
 - Users log in with a Google account (Gmail) via Auth.js / Google OAuth.
-- Anyone with the URL can log in with a Google account and is automatically registered as a participant on first login.
-- Admins can add members to teams in advance by entering their Gmail address, even before the member's first login. The account is linked automatically when that person logs in with Google.
-- Initial admins are specified via an environment variable. Existing admins can promote other users to admin from the admin screens.
+- Unknown Google accounts can sign in, but are registered as `PENDING` (approval pending) and redirected to `/pending`, where they cannot view Recordings, participants, teams, or topics until an admin approves them.
+- Admins can pre-register users (email, optional name, and role) on the admin user management screen (`/admin`) without touching the 7-speaker team limit, or add members to teams in advance. Accounts are linked automatically when that person logs in with Google.
+- Initial admins are specified via `ADMIN_EMAILS`. Existing admins can approve `PENDING` users or change roles from `/admin`.
 - Admins can also join Recordings as participants and register their availability.
-- Because the app is meant for use within the research team, participants (non-admins) can also view all Recordings, other participants' names, and candidate times. However, only admins can create, edit, confirm, change, cancel, or call off a Recording, grant admin rights, or use the admin screens.
+- Because the app is meant for use within the research team, approved participants (non-admins) can view all Recordings, other participants' names, and candidate times. However, only admins can create, edit, confirm, change, cancel, or call off a Recording, grant or revoke access, or use the admin screens.
 
 Admin-only operations and data access are also checked on the server side. An admin who joins a session as a speaker cannot also be its attending admin.
 

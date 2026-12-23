@@ -1,3 +1,4 @@
+import { UserRole } from "@prisma/client";
 import { CalendarCheck2, Clock, Users } from "lucide-react";
 import { redirect } from "next/navigation";
 import { signIn } from "@/auth";
@@ -10,7 +11,7 @@ export default async function LoginPage({
 }) {
   const user = await getSessionUser();
   if (user) {
-    redirect("/");
+    redirect(user.role === UserRole.PENDING ? "/pending" : "/");
   }
 
   const params = await searchParams;
@@ -90,7 +91,7 @@ export default async function LoginPage({
         </form>
 
         <p className="mt-4 text-center text-[11px] text-slate-400">
-          初回ログイン時に自動で参加者として登録されます
+          初回ログイン時は管理者の承認待ちとなり、承認後に利用できます
         </p>
       </div>
     </div>

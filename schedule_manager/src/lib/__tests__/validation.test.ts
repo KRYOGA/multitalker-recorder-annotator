@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { clipToAvailabilityHours, jstDateTimeToUtc } from "../jst";
 import {
   availabilityPayloadSchema,
+  createUserSchema,
   recordingPayloadSchema,
   teamPayloadSchema,
+  updateUserRoleSchema,
 } from "../validation";
 
 describe("availabilityPayloadSchema", () => {
@@ -160,5 +162,45 @@ describe("teamPayloadSchema", () => {
       inviteMembers: [{ email: "not-an-email" }],
     });
     expect(res.success).toBe(false);
+  });
+});
+
+describe("updateUserRoleSchema and createUserSchema", () => {
+  it("accepts PENDING, PARTICIPANT, and ADMIN roles", () => {
+    for (const role of ["PENDING", "PARTICIPANT", "ADMIN"]) {
+      expect(updateUserRoleSchema.safeParse({ role }).success).toBe(true);
+    }
+    expect(updateUserRoleSchema.safeParse({ role: "UNKNOWN" }).success).toBe(
+      false,
+    );
+  });
+
+  it("normalizes email and defaults role to PARTICIPANT when pre-registering", () => {
+    const res = createUserSchema.safeParse({
+      email: "  New.User@Example.COM ",
+      name: "  山田 太郎  ",
+    });
+    expect(res.success).toBe(true);
+    if (res.success) {
+      expect(res.data).toEqual({
+        email: "new.user@example.com",
+        name: "山田 太郎",
+        role: "PARTICIPANT",
+      });
+    }
+  });
+
+  it("rejects invalid email and accepts PENDING/ADMIN on pre-registration", () => {
+    expect(createUserSchema.safeParse({ email: "bad-email" }).success).toBe(
+      false,
+    );
+    expect(
+      createUserSchema.safeParse({ email: "a@example.com", role: "PENDING" })
+        .success,
+    ).toBe(true);
+    expect(
+      createUserSchema.safeParse({ email: "a@example.com", role: "ADMIN" })
+        .success,
+    ).toBe(true);
   });
 });
