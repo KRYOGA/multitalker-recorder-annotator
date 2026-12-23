@@ -296,8 +296,11 @@ class VideoTests(ScheduleCase):
         self.sync.queue(sid, "completed")
 
     async def test_cut_video_is_incomplete(self):
-        cases = [dict(reported={"spk1": 3}), dict(reported={})]   # chunks lost; no report from the iPad
-        cases += [dict(events={"spk1": [{"type": t}]}) for t in sorted(server.VIDEO_CUT)]
+        # chunks lost; no report from the iPad
+        cases = [dict(reported={"spk1": 3}), dict(reported={})]
+        # listed here, not taken from server.VIDEO_CUT, so that dropping one there fails
+        cases += [dict(events={"spk1": [{"type": t}]}) for t in (
+            "upload_refused", "camera_ended", "camera_closed", "stopped_early", "no_stop_event", "error")]
         for case in cases:
             with self.subTest(case):
                 sid, _ = await self.film({"spk1": self.ON}, sent={"spk1": 1}, **case)
@@ -307,12 +310,20 @@ class VideoTests(ScheduleCase):
         sid, _ = await self.film({"spk1": self.ON}, sent={"spk1": 1}, events={"spk1": [{"type": "camera_muted"}]})
         self.sync.queue(sid, "completed")
 
+    async def test_fewer_chunks_reported_than_received(self):
+        sid, _ = await self.film({"spk1": self.ON}, sent={"spk1": 3}, reported={"spk1": 2})
+        self.assertRetryOnly(sid, "spk1: video spk1.mp4 is incomplete")
+
     async def test_files_are_checked_again_on_complete(self):
         sid, _ = await self.film({"spk1": self.ON}, sent={"spk1": 1})
         self.assertFalse(self.item(sid)["incomplete"])
         video = self.root / sid / "spk1.mp4"
         video.write_bytes(b"")
         self.assertEqual(self.item(sid)["problems"], ["spk1: video file spk1.mp4 is empty"])
+        with self.assertRaises(HTTPException) as caught:
+            self.sync.queue(sid, "completed")
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("spk1: video file spk1.mp4 is empty", caught.exception.detail)
         video.unlink()
         self.assertRetryOnly(sid, "spk1: video file spk1.mp4 is missing")
 
@@ -333,6 +344,18 @@ class VideoTests(ScheduleCase):
         del item["problems"]
         path.write_text(json.dumps({**item, "incomplete": False}))
         self.assertRetryOnly("old", "spk1: no video was recorded")
+
+    async def test_video_from_before_the_completeness_check(self):
+        """The old server set `complete` for any file, so an old video cannot be trusted; old audio-only takes can."""
+        folder = self.root / "old"
+        folder.mkdir()
+        (folder / "spk1.mp4").write_bytes(b"x")
+        dev = {"frames": 500, "video": {"file": "spk1.mp4", "complete": True, "chunks": 3, "events": []}}
+        reason = "spk1: video spk1.mp4 was recorded by an older version that did not check it is complete"
+        self.take("old", devices={"spk1": dev})
+        self.assertRetryOnly("old", reason)
+        self.take("old", devices={"spk1": {"frames": 500}})
+        self.sync.queue("old", "completed")
 
     async def test_recovered_take_is_checked(self):
         sid, _ = await self.film({"spk1": self.ON})

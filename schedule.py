@@ -102,6 +102,10 @@ def video_problem(dev, folder):
         return f"video file {name} is empty"
     if video.get("incomplete") or video.get("complete") is not True:
         return f"video {name} is incomplete"
+    if "video_expected" not in dev:
+        # That version set `complete` whenever a file existed, and its pages did not report a camera switched off
+        # during the take, so nothing in session.json can show that this video is whole.
+        return f"video {name} was recorded by an older version that did not check it is complete"
     return None
 
 

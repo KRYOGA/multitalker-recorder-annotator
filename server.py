@@ -327,7 +327,8 @@ class Hub:
             dev["ai_turns"] = ai_turns
         if "video" in dev:
             # the iPad sends "finished" only after the server confirmed every video chunk
-            # (or refused one: then fewer chunks arrived than it recorded)
+            # (or refused one: then fewer chunks arrived than it recorded). A count below what arrived is an
+            # outdated report (e.g. stored before a page reload), so it cannot show that the rest arrived.
             received = self._close_video(did)
             video = video if isinstance(video, dict) else {}
             if video:
@@ -336,7 +337,7 @@ class Hub:
                     "width", "height", "frame_rate", "events")})
             chunks, vevents = video.get("chunks"), video.get("events")
             dev["video"]["complete"] = bool(
-                dev["video"]["file"] and isinstance(chunks, int) and 0 < chunks <= received
+                dev["video"]["file"] and isinstance(chunks, int) and 0 < chunks == received
                 and not any(isinstance(e, dict) and e.get("type") in VIDEO_CUT
                             for e in (vevents if isinstance(vevents, list) else [])))
         f = s["files"].pop(did)
