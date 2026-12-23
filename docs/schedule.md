@@ -67,12 +67,14 @@ Per-date caches and the outgoing queue are stored per endpoint in `.schedule/` u
 - Generate RECORDER_API_TOKEN with `openssl rand -hex 32` and set the same value on the Mac and in the Next.js server environment. Never expose it to the browser. The local init script creates `schedule_manager/.env.development.local` for Next.js development.
 - Generate RECORDER_CONTROL_KEY separately with `openssl rand -hex 16` and set it on the Mac only. It is used for schedule integration operations. Regular manual recording and device control are not protected by this key, so use them only within a trusted recording LAN.
 - Use separate keys for production and change SCHEDULE_URL to an HTTPS origin. Sync queued results before switching. Restart each server after changing settings.
+- [CI/CD](../schedule_manager/docs/ci-cd.md) runs the Vercel CLI in `schedule_manager/`. The Vercel project root is `.` relative to the CLI's working directory. Use separate DBs and keys for preview and production.
 
 ## Tests
 
 ```sh
 .venv/bin/python -m unittest discover -s tests
 (cd schedule_manager && npm run lint && npm run typecheck && npm test && npm run build)
+node --test .github/scripts/verify-target.test.mjs
 ```
 
 DB integration tests run only when, as in CI, you specify an empty, migrated, dedicated schema on localhost such as `recording_test_1`.

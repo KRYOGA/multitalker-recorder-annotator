@@ -6,7 +6,7 @@ The app proposes recording schedules from the research team's free time, and an 
 
 On the 「録音計画」 (Recording plan) screen (`/admin/plan`), the admin saves the target period and registers four speakers per team under team management. The admin then creates each team's sessions and registers a topic and description from each row of the recording plan. **No schedule proposals are shown until the target period is set.**
 
-[Workflow and team composition](docs/workflow.md) · [Topic sheet](docs/topics.md) · [Design for 24-hour operation](docs/deployment.md)
+[Workflow and team composition](docs/workflow.md) · [Topic sheet](docs/topics.md) · [Design for 24-hour operation](docs/deployment.md) · [CI/CD and recovery](docs/ci-cd.md)
 
 ## Running 24/7 on free tiers
 
@@ -14,7 +14,7 @@ Vercel Hobby and Neon Free are used within the scope of personal or non-commerci
 
 Participants open Vercel's fixed HTTPS URL and log in with Google. Schedule data is stored in Neon. Once published, schedules can be managed even when the development Mac, Docker, and the recording server are stopped. The recording itself still requires the recording Mac.
 
-**Running locally does not publish the app.** Follow the [production setup](docs/deployment.md) and confirm login from a different network before sharing the URL.
+**Running locally does not publish the app.** Follow the [production setup](docs/deployment.md) and the [release and health-check procedure](docs/ci-cd.md), and confirm login from a different network before sharing the URL.
 
 ## Running locally
 
