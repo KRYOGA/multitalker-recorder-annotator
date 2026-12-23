@@ -623,10 +623,10 @@ There are three entry points for confirmation, all calling the same `POST /api/r
 | Entry point | Values sent | Purpose |
 | --- | --- | --- |
 | 「この日時で確定」 (Confirm this time) on `/admin/plan` (`PlanPanel`) | `startAt`, `proposalOnly: true` | Approve an automatic proposal. DRAFT only; not allowed under 12 hours |
-| Candidate list on recording details (`CandidateList`) | `startAt`, `expectedStatus` | Confirm or reschedule from candidates |
-| Manual confirm on recording details (`BookingControls`), booking management modal (`BookingManagementClient`) | `startAt`, `expectedStatus`, `directlyConfirmed` | Confirm or reschedule at any time. Under 12 hours, `directlyConfirmed: true` only if the admin affirms in a confirmation dialog that all participants were contacted directly |
+| Candidate list on recording details (`CandidateList`) | `startAt`, `expectedStatus`, `expectedSequence` | Confirm or reschedule from candidates |
+| Manual confirm on recording details (`BookingControls`), booking management modal (`BookingManagementClient`) | `startAt`, `expectedStatus`, `expectedSequence`, `directlyConfirmed` | Confirm or reschedule at any time. Under 12 hours, `directlyConfirmed: true` only if the admin affirms in a confirmation dialog that all participants were contacted directly |
 
-Every entry point sends the `calendarSequence` shown on screen as `expectedSequence`, so changes from a stale screen do not overwrite newer changes.
+`CandidateList`, `BookingControls`, and `BookingManagementClient` send `expectedStatus` and the `calendarSequence` shown on screen as `expectedSequence`, so changes from a stale screen do not overwrite newer changes. `PlanPanel` omits both and sends only `{ startAt, proposalOnly: true }` (without `calendarSequence`), relying on the server's `DRAFT`-status check (`rec.status === "DRAFT"`).
 
 <details>
 <summary>Sequence diagram: confirming and rescheduling a booking (POST /api/recordings/[id]/booking)</summary>
@@ -650,7 +650,11 @@ sequenceDiagram
       UI-->>A: Do not send
     end
   end
-  UI->>RH: POST startAt, expectedStatus, expectedSequence, directlyConfirmed or proposalOnly
+  alt PlanPanel (auto-proposal)
+    UI->>RH: POST startAt, proposalOnly: true (no expectedStatus / expectedSequence)
+  else CandidateList, BookingControls, BookingManagementClient
+    UI->>RH: POST startAt, expectedStatus, expectedSequence[, directlyConfirmed]
+  end
   RH->>AH: Check session and role
   alt Not signed in
     RH-->>UI: 401
