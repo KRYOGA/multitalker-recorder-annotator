@@ -191,7 +191,7 @@ jobs:
           if [[ "$TARGET" == production ]]; then flags+=(--prod --skip-domain); fi
           url=$(vercel deploy --prebuilt "${flags[@]}" --token="$VERCEL_TOKEN")
           if [[ "$TARGET" == preview ]]; then
-            preview_host="${SCHEDULE_PREVIEW_URL#https://}"
+            preview_host=$(node -e 'console.log(new URL(process.env.SCHEDULE_PREVIEW_URL).hostname)')
             vercel alias set "$url" "$preview_host" --token="$VERCEL_TOKEN"
             echo "Assigned preview $GITHUB_SHA ($url) to $SCHEDULE_PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
           fi
