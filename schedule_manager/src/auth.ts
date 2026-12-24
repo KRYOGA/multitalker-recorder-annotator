@@ -1,7 +1,7 @@
 import { UserRole } from "@prisma/client";
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
-import { PrismaAdapter } from "@auth/prisma-adapter";
+import { createUserAdapter } from "@/lib/auth-adapter";
 import { prisma } from "@/lib/prisma";
 
 export function getInitialAdminEmails(): Set<string> {
@@ -20,7 +20,7 @@ export function isEnvAdminEmail(email: string | null | undefined): boolean {
 }
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: PrismaAdapter(prisma),
+  adapter: createUserAdapter(prisma, isEnvAdminEmail),
   trustHost: true,
   session: { strategy: "jwt" },
   pages: {

@@ -50,7 +50,7 @@ python3 -m venv .venv
 2. On the Mac, open **Schedule & results** in `/control`. The admin enters RECORDER_CONTROL_KEY from `.env.schedule.local`, picks a date (JST), and presses **Load**. Load before recording in case you go offline.
 3. Select a schedule and confirm the mapping between waiting speaker devices and participants. Defaults follow device label and speaker ID order, and each field can be changed. The center mic, lav, and AI are excluded from speaker assignment. If the waiting speaker devices change after confirmation, recording does not start and you are asked to reconfirm the assignment. Normal manual recording is also available. The three-letter participant ID that manual recording requires is not needed here: scheduled sessions store the scheduler's speaker IDs.
 4. After recording starts, elapsed and scheduled time are shown. Stop recording manually. Output goes to `recordings/<datetime>_<session-name>/`. The schedule and per-device speaker IDs are saved in session.json. Topic text is never fetched.
-5. After saving, the admin checks the recording and selects **Complete** or **Re-record**. Incomplete recordings (forced save, no audio, or an iPad reloaded during recording) can only be marked for re-recording. Re-recording returns the booking for the same topic to unconfirmed. After submission, the local recording ID and duration in seconds appear in the recording plan on the admin screen.
+5. After saving, the admin checks the recording and selects **Complete** or **Re-record**. Incomplete recordings (forced save, no audio, an iPad reloaded during recording, or a missing or incomplete face video) can only be marked for re-recording; the reason and the device are shown under the take. Every device whose **Face video** switch was on at the start must have a complete video, even if its camera failed to open. For an audio-only recording, switch **Face video** off before starting. The server checks the files again when you press **Complete**, so keep the session folder in the recording directory until then. A take with face video recorded before this check existed can only be marked for re-recording, because its files cannot show that the video is whole. Re-recording returns the booking for the same topic to unconfirmed. After submission, the local recording ID and duration in seconds appear in the recording plan on the admin screen.
 
 Per-date caches and the outgoing queue are stored per endpoint in `.schedule/` under the recording directory. They contain names and IDs, so do not share them. When offline, check the fetch time and use the cache. Manual recording works even before the first fetch. Unreadable cache or queue files are renamed to `*.bad`, excluded, and logged. If the recording server stops right after saving, review is restored from session.json on the next start.
 
@@ -67,12 +67,14 @@ Per-date caches and the outgoing queue are stored per endpoint in `.schedule/` u
 - Generate RECORDER_API_TOKEN with `openssl rand -hex 32` and set the same value on the Mac and in the Next.js server environment. Never expose it to the browser. The local init script creates `schedule_manager/.env.development.local` for Next.js development.
 - Generate RECORDER_CONTROL_KEY separately with `openssl rand -hex 16` and set it on the Mac only. It is used for schedule integration operations. Regular manual recording and device control are not protected by this key, so use them only within a trusted recording LAN.
 - Use separate keys for production and change SCHEDULE_URL to an HTTPS origin. Sync queued results before switching. Restart each server after changing settings.
+- [CI/CD](../schedule_manager/docs/ci-cd.md) runs the Vercel CLI in `schedule_manager/`. The Vercel project root is `.` relative to the CLI's working directory. Use separate DBs and keys for preview and production.
 
 ## Tests
 
 ```sh
 .venv/bin/python -m unittest discover -s tests
 (cd schedule_manager && npm run lint && npm run typecheck && npm test && npm run build)
+node --test .github/scripts/verify-target.test.mjs
 ```
 
 DB integration tests run only when, as in CI, you specify an empty, migrated, dedicated schema on localhost such as `recording_test_1`.

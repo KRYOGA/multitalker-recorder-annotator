@@ -2,19 +2,21 @@ import { UserRole } from "@prisma/client";
 import { CalendarCheck2, Clock, Users } from "lucide-react";
 import { redirect } from "next/navigation";
 import { signIn } from "@/auth";
+import { safeNextPath } from "@/lib/annotator";
 import { getSessionUser } from "@/lib/auth-helpers";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; next?: string }>;
 }) {
+  const params = await searchParams;
+  // Where to go after signing in, e.g. back to /annotator/launch.
+  const next = safeNextPath(params.next);
   const user = await getSessionUser();
   if (user) {
-    redirect(user.role === UserRole.PENDING ? "/pending" : "/");
+    redirect(user.role === UserRole.PENDING ? "/pending" : next);
   }
-
-  const params = await searchParams;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-indigo-50/40 to-slate-100 px-4 py-12">
@@ -61,7 +63,7 @@ export default async function LoginPage({
         <form
           action={async () => {
             "use server";
-            await signIn("google", { redirectTo: "/" });
+            await signIn("google", { redirectTo: next });
           }}
         >
           <button

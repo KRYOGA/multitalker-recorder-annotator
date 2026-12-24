@@ -11,6 +11,8 @@ enum UserRole {
   PENDING
   PARTICIPANT
   ADMIN
+  // Can sign in to the annotator; otherwise the same as PARTICIPANT here.
+  ANNOTATOR
 }
 
 enum RecordingStatus {

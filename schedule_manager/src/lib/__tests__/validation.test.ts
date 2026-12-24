@@ -166,11 +166,11 @@ describe("teamPayloadSchema", () => {
 });
 
 describe("updateUserRoleSchema and createUserSchema", () => {
-  it("accepts PENDING, PARTICIPANT, and ADMIN roles", () => {
-    for (const role of ["PENDING", "PARTICIPANT", "ADMIN"]) {
+  it("accepts PENDING, PARTICIPANT, ANNOTATOR, and ADMIN roles", () => {
+    for (const role of ["PENDING", "PARTICIPANT", "ANNOTATOR", "ADMIN"]) {
       expect(updateUserRoleSchema.safeParse({ role }).success).toBe(true);
     }
-    expect(updateUserRoleSchema.safeParse({ role: "UNKNOWN" }).success).toBe(
+    expect(updateUserRoleSchema.safeParse({ role: "OWNER" }).success).toBe(
       false,
     );
   });
@@ -190,17 +190,14 @@ describe("updateUserRoleSchema and createUserSchema", () => {
     }
   });
 
-  it("rejects invalid email and accepts PENDING/ADMIN on pre-registration", () => {
+  it("rejects invalid email and accepts PENDING, ANNOTATOR, and ADMIN on pre-registration", () => {
     expect(createUserSchema.safeParse({ email: "bad-email" }).success).toBe(
       false,
     );
-    expect(
-      createUserSchema.safeParse({ email: "a@example.com", role: "PENDING" })
-        .success,
-    ).toBe(true);
-    expect(
-      createUserSchema.safeParse({ email: "a@example.com", role: "ADMIN" })
-        .success,
-    ).toBe(true);
+    for (const role of ["PENDING", "ANNOTATOR", "ADMIN"]) {
+      expect(
+        createUserSchema.safeParse({ email: "a@example.com", role }).success,
+      ).toBe(true);
+    }
   });
 });

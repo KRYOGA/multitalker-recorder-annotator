@@ -155,6 +155,7 @@ function preflight() {
     else if (d.quiet) issues.push(`${l} quiet`);
     else if (d.rot_on && !d.rot_ok) issues.push(`${l} not turned`);
     if (d.camera === "error") issues.push(`${l} camera error`);
+    else if (d.armed && d.cam_wanted && d.camera !== "on") issues.push(`${l} camera not ready`);
   }
   issues.push(...idIssues());
   const labels = devs.filter((d) => d.armed).map((d) => d.label);
@@ -244,9 +245,15 @@ async function showResults() {
             try {
               await localSchedule("results/" + recordingId + "/" + choice, "POST");
               await showResults();
-            } catch (e) { alert(e.message); }
+            } catch (e) { alert(e.message); showResults(); }
           };
           line.append(" ", button);
+        }
+        if (item.incomplete) {
+          const why = document.createElement("span");
+          why.style.cssText = "display: block; color: var(--bad)";
+          why.textContent = "Cannot complete: " + ((item.problems || []).join("; ") || "recording is incomplete");
+          line.append(why);
         }
       }
       $("results").append(line);

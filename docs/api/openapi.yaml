@@ -5,6 +5,32 @@ info:
 security:
   - recorder: []
 paths:
+  /annotator/launch:
+    get:
+      operationId: launchAnnotator
+      summary: Sign-in hand-off to the annotator (opened in the browser, not called by a server)
+      description: >
+        Redirects a signed-in ANNOTATOR or ADMIN to `return` with `token` (an HS256 JWT valid for 60 s with sub, email,
+        name, role, aud = the return origin, nonce = state, iat, exp and a unique jti) and `state`. A signed-in user
+        without one of those roles gets 403; a signed-out user is sent to the login page first and comes back.
+      security: []
+      parameters:
+        - in: query
+          name: return
+          required: true
+          description: Must match one of ANNOTATOR_RETURN_URLS exactly
+          schema: { type: string, format: uri }
+        - in: query
+          name: state
+          required: true
+          description: The annotator's random value, echoed back and put in the token as nonce
+          schema: { type: string, pattern: '^[A-Za-z0-9._~-]{16,256}$' }
+      responses:
+        '303': { description: Back to the annotator with token and state }
+        '307': { description: To the login page; returns here after signing in }
+        '400': { description: Return address not allowed, or invalid state }
+        '403': { description: Signed in without the ANNOTATOR or ADMIN role }
+        '503': { description: ANNOTATOR_AUTH_SECRET is not configured }
   /api/recorder/sessions:
     get:
       operationId: listSessions

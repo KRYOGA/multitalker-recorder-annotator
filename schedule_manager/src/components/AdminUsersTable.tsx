@@ -1,7 +1,7 @@
 "use client";
 
 import { UserRole } from "@prisma/client";
-import { Clock, Shield, User, UserPlus } from "lucide-react";
+import { Clock, PenLine, Shield, User, UserPlus } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 export interface AdminUserRow {
@@ -18,6 +18,7 @@ export interface AdminUserRow {
 const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: UserRole.PENDING, label: "承認待ち" },
   { value: UserRole.PARTICIPANT, label: "参加者" },
+  { value: UserRole.ANNOTATOR, label: "アノテーター" },
   { value: UserRole.ADMIN, label: "管理者" },
 ];
 
@@ -75,7 +76,6 @@ export function AdminUsersTable({
 
   const handleChangeRole = async (target: AdminUserRow, nextRole: UserRole) => {
     if (nextRole === target.role) return;
-
     setBusyId(target.id);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -246,6 +246,11 @@ export function AdminUsersTable({
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
                         <Clock className="h-3 w-3" />
                         承認待ち
+                      </span>
+                    ) : u.role === UserRole.ANNOTATOR ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                        <PenLine className="h-3 w-3" />
+                        アノテーター
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
