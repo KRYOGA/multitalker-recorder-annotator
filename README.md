@@ -165,7 +165,10 @@ Each iPad can also film its participant with the front camera, for labelling emo
 - It is saved as `<device>.mp4` next to `<device>.wav`. The video also carries the iPad's microphone at low
   quality, so the sync chirps are in it. `session.json` lists, per device, under `video`: the file, format, size,
   resolution, where it starts on that iPad's audio (`start_frame`, to within tens of milliseconds) and
-  camera interruptions (`events`).
+  camera interruptions (`events`). `complete` is true only if every piece arrived and the camera was not
+  switched off or lost during the take; a pause (`camera_muted`, e.g. while the page is hidden) is only listed in
+  `events`. `video_expected` says whether **Face video** was on when the take started, so a failed camera is not
+  mistaken for an audio-only recording.
 - Keep the iPads plugged in: filming for an hour uses a lot of battery and makes them warm.
 
 Face video identifies people. Make sure your consent form and ethics approval cover it before recording.
