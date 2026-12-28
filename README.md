@@ -1,9 +1,12 @@
-# multitalker-recorder-annotator
+# multitalker-recorder
+
+> [!NOTE]
+> Note that annotation is tool is now maintained in separate repo: https://github.com/human-ai-lab/multitalker-annotator
 
 A self-hosted web app that records several iPads at the same time and keeps them in sync. Each iPad opens a
-web page and records raw audio; one admin phone or laptop starts and stops everything. Everything stays on
-your own machine. It is intended to work with data in [human-ai-lab/HAI001-dataset](https://github.com/human-ai-lab/HAI001-dataset), 
-but can be used for any multi-speaker recording.  
+web page and records raw audio; one admin phone or laptop starts and stops everything. Audio and video stay on
+your own machine. It is intended to work with data in [human-ai-lab/HAI001-dataset](https://github.com/human-ai-lab/HAI001-dataset),
+but can be used for any multi-speaker recording.
 
 - **Record**: raw 24-bit audio per iPad (echo cancellation, noise suppression and auto-gain are off),
   uploaded live to your laptop, with a local retry if Wi-Fi drops.
@@ -38,6 +41,10 @@ the AI agent's track, and every other name is a speaker iPad.
 
 ## Setup (laptop)
 
+Run these commands from the repository root. The [schedule manager](schedule_manager/README.md)
+and [recording integration](docs/schedule.md) are optional. Manual recording works without Node.js,
+PostgreSQL, or a scheduler account.
+
 ```bash
 brew install mkcert
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -60,13 +67,16 @@ Safari only allows the microphone over trusted HTTPS, so each device must trust 
 
 ## Running a session
 
-1. On each iPad, open `https://<laptop-ip>:8443/record`, type a device name (or tap a quick chip: S1–S4, Center, Lav),
+1. On each iPad, open `https://<laptop-ip>:8443/record`, type a device name (or tap a quick chip: S1–S4, Center, Lav)
+   and, on speaker iPads, the **participant ID** (exactly three letters, e.g. `ABC`; stored in capitals),
    tap **Arm microphone** and allow mic access. Then triple-click the Home button to start Guided Access.
 2. On the admin device (a phone or a Mac), open `https://<laptop-ip>:8443/control`. The big status shows
    whether everything is ready ("Ready", or "N to fix" with the reasons underneath).
    - **Tap a device row** to expand it: device name, participant ID, label language, participant view,
      Identify (flashes that iPad's screen). A coloured dot and a few flags show its state; a flag only
      appears when something is wrong.
+   - **Participant IDs are required**: recording does not start until every armed speaker device has its own.
+     Center, lav and AI devices don't need one, and [scheduled sessions](docs/schedule.md) use the scheduler's IDs.
    - **Mics toward participant** (Speaker iPads card) is optional. The iPad's microphone is on its top edge, so with
      it on, every speaker iPad asks the participant to tap **Start** (allow motion access once) and turn the iPad
      around. A live drawing follows the turn and shows a green ✓ when the mic edge faces them, then the screen
@@ -155,7 +165,10 @@ Each iPad can also film its participant with the front camera, for labelling emo
 - It is saved as `<device>.mp4` next to `<device>.wav`. The video also carries the iPad's microphone at low
   quality, so the sync chirps are in it. `session.json` lists, per device, under `video`: the file, format, size,
   resolution, where it starts on that iPad's audio (`start_frame`, to within tens of milliseconds) and
-  camera interruptions (`events`).
+  camera interruptions (`events`). `complete` is true only if every piece arrived and the camera was not
+  switched off or lost during the take; a pause (`camera_muted`, e.g. while the page is hidden) is only listed in
+  `events`. `video_expected` says whether **Face video** was on when the take started, so a failed camera is not
+  mistaken for an audio-only recording.
 - Keep the iPads plugged in: filming for an hour uses a lot of battery and makes them warm.
 
 Face video identifies people. Make sure your consent form and ethics approval cover it before recording.

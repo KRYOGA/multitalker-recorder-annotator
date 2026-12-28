@@ -6,7 +6,7 @@ The app proposes recording schedules from the research team's free time, and an 
 
 On the 「録音計画」 (Recording plan) screen (`/admin/plan`), the admin saves the target period and registers four speakers per team under team management. The admin then creates each team's sessions and registers a topic and description from each row of the recording plan. **No schedule proposals are shown until the target period is set.**
 
-[Workflow and team composition](docs/workflow.md) · [Processing flows](docs/flows.md) · [Topic sheet](docs/topics.md) · [Design for 24-hour operation](docs/deployment.md)
+[Workflow and team composition](docs/workflow.md) · [Processing flows](docs/flows.md) · [Topic sheet](docs/topics.md) · [Design for 24-hour operation](docs/deployment.md) · [CI/CD and recovery](docs/ci-cd.md)
 
 ## Running 24/7 on free tiers
 
@@ -14,7 +14,7 @@ Vercel Hobby and Neon Free are used within the scope of personal or non-commerci
 
 Participants open Vercel's fixed HTTPS URL and log in with Google. Schedule data is stored in Neon. Once published, schedules can be managed even when the development Mac, Docker, and the recording server are stopped. The recording itself still requires the recording Mac.
 
-**Running locally does not publish the app.** Follow the [production setup](docs/deployment.md) and confirm login from a different network before sharing the URL.
+**Running locally does not publish the app.** Follow the [production setup](docs/deployment.md) and the [release and health-check procedure](docs/ci-cd.md), and confirm login from a different network before sharing the URL.
 
 ## Running locally
 
@@ -58,15 +58,25 @@ The admin sets the project's start and end dates and registers speakers and fixe
 
 ## Users and authentication
 
-- There are two kinds of users: 「参加者」 (participant) and 「管理者」 (admin).
+- There are three kinds of users: 「参加者」 (participant), 「アノテーター」 (annotator) and 「管理者」 (admin). In this app an annotator has the same permissions as a participant, and can additionally sign in to the annotation tool (human-ai-lab/multitalker-annotator).
 - Users log in with a Google account (Gmail) via Auth.js / Google OAuth.
 - Anyone with the URL can log in with a Google account and is automatically registered as a participant on first login.
 - Admins can add members to teams in advance by entering their Gmail address, even before the member's first login. The account is linked automatically when that person logs in with Google.
-- Initial admins are specified via an environment variable. Existing admins can promote other users to admin from the admin screens.
+- Initial admins are specified via an environment variable. Existing admins can change other users' roles (participant, annotator, admin) from the admin screens.
 - Admins can also join Recordings as participants and register their availability.
 - Because the app is meant for use within the research team, participants (non-admins) can also view all Recordings, other participants' names, and candidate times. However, only admins can create, edit, confirm, change, cancel, or call off a Recording, grant admin rights, or use the admin screens.
 
 Admin-only operations and data access are also checked on the server side. An admin who joins a session as a speaker cannot also be its attending admin.
+
+## Sign-in for the annotation tool
+
+The annotation tool (human-ai-lab/multitalker-annotator) uses this app's Google login. Google credentials never leave this app.
+
+1. The annotation tool sends the user to `GET /annotator/launch?return=<annotator>/auth/callback&state=<random>`.
+2. If the user is not logged in, they go through the login screen and come back. Only when the role is annotator or admin, the user is redirected to `return` with `?token=…&state=…` appended.
+3. The token is an HS256 JWT valid for 60 seconds. It contains `sub` (user ID), `email`, `name`, `role`, `aud` (the annotation tool's public URL), `nonce` (the received `state`) and `jti` (a unique ID per token).
+
+`return` is accepted only when it exactly matches an entry of the ANNOTATOR_RETURN_URLS environment variable. The signing key ANNOTATOR_AUTH_SECRET must be a dedicated value of at least 32 characters, shared with the annotation tool. Without this configuration, the endpoint returns 503.
 
 ## Scheduling flow
 

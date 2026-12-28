@@ -4,6 +4,7 @@ import {
   availabilityPayloadSchema,
   recordingPayloadSchema,
   teamPayloadSchema,
+  updateUserRoleSchema,
 } from "../validation";
 
 describe("availabilityPayloadSchema", () => {
@@ -160,5 +161,13 @@ describe("teamPayloadSchema", () => {
       inviteMembers: [{ email: "not-an-email" }],
     });
     expect(res.success).toBe(false);
+  });
+});
+
+describe("updateUserRoleSchema", () => {
+  it("accepts the three roles, including ANNOTATOR", () => {
+    for (const role of ["PARTICIPANT", "ANNOTATOR", "ADMIN"])
+      expect(updateUserRoleSchema.safeParse({ role }).success).toBe(true);
+    expect(updateUserRoleSchema.safeParse({ role: "OWNER" }).success).toBe(false);
   });
 });

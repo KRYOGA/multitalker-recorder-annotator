@@ -1,6 +1,7 @@
 import { Clock } from "./clock.js";
 import { chirpWavUrl } from "./chirp.js";
 import { EMOTIONS } from "./emotions.js";
+import { cleanParticipantId, isParticipantId } from "./participant.js";
 const BUILD = "__BUILD__"; // replaced by the server
 
 const $ = (id) => document.getElementById(id);
@@ -116,6 +117,20 @@ function makeSlide(el, onDone) {
   el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onDone(); } });
 }
 
+// Scheduled sessions take their participant IDs from the scheduler; otherwise every speaker device needs its own.
+// The server refuses the start for the same reasons.
+const pid = (d) => (d.speaker || "").trim().toUpperCase();
+const usesId = (d) => !chosenBooking() && isSpk(d.label) && d.kind !== "loopback";
+const needsId = (d) => usesId(d) && !isParticipantId(pid(d));
+function idIssues() {
+  const armed = (state?.devices || []).filter((d) => d.online && d.armed);
+  const devs = armed.filter(usesId);
+  const same = devs.filter((d) => !needsId(d) && devs.some((o) => o !== d && pid(o) === pid(d)));
+  return [...devs.filter(needsId).map((d) => `${d.label} needs a participant ID`),
+    ...new Set(same.map((d) => `duplicate participant ID ${pid(d)}`)),
+    ...devs.filter((d) => pid(d) !== d.label && armed.some((o) => o.label === pid(d))).map((d) => `participant ID ${pid(d)} is also a device name`)];
+}
+
 function preflight() {
   const devs = (state?.devices || []).filter((d) => d.online);
   const issues = [];
@@ -140,17 +155,151 @@ function preflight() {
     else if (d.quiet) issues.push(`${l} quiet`);
     else if (d.rot_on && !d.rot_ok) issues.push(`${l} not turned`);
     if (d.camera === "error") issues.push(`${l} camera error`);
+    else if (d.armed && d.cam_wanted && d.camera !== "on") issues.push(`${l} camera not ready`);
   }
+  issues.push(...idIssues());
   const labels = devs.filter((d) => d.armed).map((d) => d.label);
   for (const l of new Set(labels)) if (labels.filter((x) => x === l).length > 1) issues.push(`duplicate ${l}`);
   return issues;
 }
 
+let bookings = [], loadedDay, lastTake, assignmentKey;
+const jst = (date) => new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "short",
+}).format(new Date(date));
+$("scheduleDay").value = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+
+async function localSchedule(path, method = "GET") {
+  const res = await fetch("/schedule/" + path, {
+    method, headers: { "X-Control-Key": $("controlKey").value },
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.detail || "Schedule unavailable");
+  return body;
+}
+
+function resetSchedule() {
+  bookings = [];
+  $("booking").replaceChildren(new Option("Manual recording", ""));
+  $("scheduleInfo").textContent = "";
+  $("results").replaceChildren();
+  updateAssignments();
+}
+$("scheduleDay").onchange = $("controlKey").oninput = resetSchedule;
+
+function chosenBooking() {
+  return bookings.find(b => b.version === $("booking").value);
+}
+function updateAssignments() {
+  const row = chosenBooking();
+  const labels = (state?.devices || []).filter(d => d.online && d.armed && isSpk(d.label))
+    .map(d => d.label).sort();
+  const signature = JSON.stringify([row?.version, labels]);
+  if (signature === assignmentKey) return;
+  assignmentKey = signature;
+  $("assignments").replaceChildren();
+  $("name").readOnly = !!row;
+  if (!row) {
+    if ($("name").dataset.scheduled) $("name").value = "";
+    delete $("name").dataset.scheduled;
+    return;
+  }
+  $("name").dataset.scheduled = "1";
+  $("name").value = row.team + " #" + row.sessionNumber;
+  if (labels.length !== row.participants.length) {
+    $("assignments").textContent = "Arm " + row.participants.length + " speaker devices and check their labels.";
+    return;
+  }
+  labels.forEach((label, index) => {
+    const line = document.createElement("label");
+    line.className = "row";
+    line.textContent = label;
+    const select = document.createElement("select");
+    select.className = "grow";
+    row.participants.forEach((id, i) => select.add(new Option(row.participantNames[i] || id, id)));
+    select.selectedIndex = index;
+    select.dataset.label = label;
+    line.append(select);
+    $("assignments").append(line);
+  });
+}
+$("booking").onchange = updateAssignments;
+
+async function showResults() {
+  try {
+    const items = await localSchedule("results");
+    $("results").replaceChildren();
+    for (const item of items) {
+      const {recordingId, durationSeconds, status} = item.body;
+      const line = document.createElement("p");
+      line.style.overflowWrap = "anywhere";
+      line.textContent = [recordingId, fmt(durationSeconds), status, item.state,
+        item.state === "pending" && item.error, item.state === "conflict" && "Check admin plan"].filter(Boolean).join(" · ");
+      if (item.state === "review") {
+        for (const choice of ["completed", "retry"]) {
+          const button = document.createElement("button");
+          button.textContent = choice === "completed" ? "Complete" : "Re-record";
+          button.disabled = choice === "completed" && item.incomplete;
+          button.onclick = async () => {
+            if (!confirm(recordingId + " — submit as " + choice + "?")) return;
+            try {
+              await localSchedule("results/" + recordingId + "/" + choice, "POST");
+              await showResults();
+            } catch (e) { alert(e.message); showResults(); }
+          };
+          line.append(" ", button);
+        }
+        if (item.incomplete) {
+          const why = document.createElement("span");
+          why.style.cssText = "display: block; color: var(--bad)";
+          why.textContent = "Cannot complete: " + ((item.problems || []).join("; ") || "recording is incomplete");
+          line.append(why);
+        }
+      }
+      $("results").append(line);
+    }
+  } catch (e) { $("results").textContent = e.message; }
+}
+$("loadSchedule").onclick = async () => {
+  resetSchedule();
+  loadedDay = $("scheduleDay").value;
+  $("loadSchedule").disabled = true;
+  $("scheduleInfo").textContent = "Loading…";
+  showResults();
+  try {
+    const response = await localSchedule("sessions?day=" + loadedDay);
+    if (loadedDay !== $("scheduleDay").value) return;
+    bookings = response.sessions;
+    $("scheduleInfo").textContent = (response.cached ? "Offline · check cached bookings from " : "Updated ") +
+      jst(response.fetchedAt) + " · " + bookings.length + " sessions";
+    for (const b of bookings) $("booking").add(new Option(
+      jst(b.startTime) + " · " + b.team + " #" + b.sessionNumber + " · " + b.durationMinutes + " min", b.version));
+  } catch (e) { $("scheduleInfo").textContent = e.message; }
+  finally { $("loadSchedule").disabled = false; }
+};
+setInterval(() => {
+  if ($("schedule").open && $("controlKey").value && !state?.session) showResults();
+}, 15000);
+
 function startSession() {
+  const booking = chosenBooking();
+  let selection;
+  if (booking) {
+    const selects = Array.from($("assignments").querySelectorAll("select"));
+    const participants = selects.map(s => s.value);
+    // the server refuses the start if the armed speaker devices no longer match these labels
+    const labels = selects.map(s => s.dataset.label);
+    if (new Set(participants).size !== booking.participants.length) return alert("Assign each speaker once.");
+    if (!confirm(jst(booking.startTime) + " JST · " + $("name").value + " — speaker assignments checked?")) return;
+    selection = { day: loadedDay, version: booking.version, participants, labels, key: $("controlKey").value };
+  }
+  // these can't be overridden; stop here so the start chirp does not play for nothing
+  const ids = idIssues();
+  if (ids.length) return alert(`Each speaker device needs its own three-letter participant ID:\n• ${ids.join("\n• ")}`);
   const issues = preflight();
   if (issues.length && !confirm(`Problems:\n• ${issues.join("\n• ")}\n\nStart anyway?`)) return;
   playChirp("start", () => send({ type: "chirp", label: "start", server_ms: clock.serverNow() }));
-  send({ type: "start", mode, name: $("name").value, notes: $("notes").value,
+  send({ type: "start", selection, mode, name: $("name").value, notes: $("notes").value,
          ai: { scenario: aiScen, agent: aiScen === "api" ? ($("aiProvider").selectedOptions[0]?.textContent || "") : $("aiAgent").value,
                provider: $("aiProvider").value } });
 }
@@ -220,30 +369,12 @@ const isSpk = (l) => !!l && l !== "center" && l !== "lav" && !isAi(l);
 const posRank = (l) => { const i = POS.findIndex(([v]) => v === l); return i < 0 ? 99 : i; };
 
 function makeRow(d) {
-  const wrap = document.createElement("div");
-  wrap.className = "devwrap";
-  wrap.innerHTML = `
-    <div class="dev">
-      <div class="devhead">
-        <span class="dot"></span>
-        <div class="devname"><b class="title"></b><small class="who"></small></div>
-        <div class="devmeter"><div class="meter"><div></div></div></div>
-        <div class="devflags"></div>
-        <span class="chev">›</span>
-      </div>
-      <div class="devpanel" hidden>
-        <input class="lbl" placeholder="Device name (e.g. spk1, alice)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="24">
-        <div class="chips pos">${POS.map(([v, t]) => `<button class="chip" data-pos="${v}">${t}</button>`).join("")}</div>
-        <input class="spk" placeholder="Participant ID" autocomplete="off" autocapitalize="off">
-        <div class="row">
-          <div class="seg lg"><button data-lang="ja">日本語</button><button data-lang="en">English</button></div>
-          <span class="grow"></span><span class="muted">Participant view</span>
-          <span class="switch"><input type="checkbox" class="pv"><i></i></span>
-        </div>
-        <div class="row"><button class="ghost small ident">Identify</button><button class="ghost small disarm" hidden>Disarm</button><button class="danger small rm" hidden>Remove</button>
-          <span class="muted grow info" style="text-align:right"></span></div>
-      </div>
-    </div>`;
+  const wrap = $("devRow").content.firstElementChild.cloneNode(true);   // markup: <template> in control.html
+  for (const [v, t] of POS) {
+    const b = document.createElement("button");
+    b.className = "chip"; b.dataset.pos = v; b.textContent = t;
+    wrap.querySelector(".pos").append(b);
+  }
   const dev = wrap.querySelector(".dev"), head = wrap.querySelector(".devhead"), panel = wrap.querySelector(".devpanel");
   let justSwiped = false;
   head.onclick = () => {
@@ -254,7 +385,14 @@ function makeRow(d) {
   };
   for (const b of wrap.querySelectorAll(".pos .chip")) b.onclick = () => send({ type: "assign", id: d.id, label: b.dataset.pos });
   wrap.querySelector(".lbl").onchange = (e) => { const v = e.target.value.replace(/[^A-Za-z0-9_-]+/g, ""); if (v) send({ type: "assign", id: d.id, label: v }); else e.target.value = d.label || ""; };
-  wrap.querySelector(".spk").onchange = (e) => send({ type: "assign", id: d.id, speaker: e.target.value });
+  wrap.querySelector(".spk").onchange = (e) => {
+    const v = cleanParticipantId(e.target.value);
+    if (isParticipantId(v) || !e.target.value.trim()) { e.target.value = v; send({ type: "assign", id: d.id, speaker: v }); }
+    else {   // keep the current ID; only an emptied field clears it
+      show("Participant ID must be three letters.", "err", 5000);
+      e.target.value = state.devices.find((x) => x.id === d.id)?.speaker || "";
+    }
+  };
   for (const b of wrap.querySelectorAll(".lg button")) b.onclick = () => send({ type: "lang", id: d.id, lang: b.dataset.lang });
   wrap.querySelector(".pv").onchange = (e) => send({ type: "view", id: d.id, participant: e.target.checked });
   wrap.querySelector(".ident").onclick = () => send({ type: "identify", id: d.id });
@@ -293,6 +431,7 @@ function flagsFor(d, s) {
   if (!d.online) f.push(["offline", "bad"]);
   else {
     if (!d.armed) f.push(["not armed", "warn"]);
+    if (!s && needsId(d)) f.push(["no participant ID", "warn"]);
     if (d.hidden) f.push(["background", "bad"]);
     if (d.armed && d.ctx !== "running") f.push([`audio ${d.ctx}`, "bad"]);
     if (d.armed && d.quiet) f.push(["quiet", "warn"]);
@@ -373,6 +512,15 @@ function render() {
   $("conn").className = `dot ${ws.readyState === 1 ? "ok" : "bad"}`;
 
   const s = state.session;
+  $("schedule").hidden = !state.scheduleEnabled || !!s;
+  if (state.scheduleEnabled && !s) {
+    if (lastTake !== state.last_session && $("controlKey").value) {
+      $("booking").value = "";
+      showResults();
+    }
+    lastTake = state.last_session;
+    updateAssignments();
+  }
   const recording = s?.state === "recording";
   const stopping = s?.state === "stopping";
   const devs = state.devices;
@@ -384,6 +532,7 @@ function render() {
   if (recording) {
     const now = clock.serverNow() ?? state.server_ms;
     hero.textContent = `● ${fmt((now - s.started_at) / 1000)}`; hero.className = "rec";
+    if (s.minutes) hero.textContent += " / " + fmt(s.minutes * 60);
     sub.textContent = `${s.members.length} ${s.members.length === 1 ? "device" : "devices"}`;
   } else if (stopping) {
     hero.textContent = "Saving…"; hero.className = "";

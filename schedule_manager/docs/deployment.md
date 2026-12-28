@@ -23,7 +23,7 @@ The admin's recording plan screen recalculates every 30 seconds while it is disp
 ## Operating conditions and failure detection
 
 - Production uses a fixed HTTPS URL, and the Google callback is also pinned to that host. Check the production domain's access settings so that users are not required to have a Vercel account.
-- The health check at release time and the manual health check verify the auth configuration and a DB read. They do not determine Google-side outages or whether individual users can log in or write.
+- The [health check at release time and the manual health check](ci-cd.md#production-cutover-and-health-checks) verify the auth configuration and a DB read. They do not determine Google-side outages or whether individual users can log in or write.
 - Production depends on a single DB. Outages caused by cloud failures or usage limits can happen. Zero-downtime guarantees and automatic failover to another region are not included.
 
 ## Deciding who can access the app
@@ -59,7 +59,7 @@ References: [Neon and Prisma](https://neon.com/docs/guides/prisma) and [Vercel e
 <description>
 
 1. In Google Cloud, add `https://<production-host>/api/auth/callback/google` to the authorized redirect URIs of the web application OAuth client. Make it match the production URL exactly, and check that the publishing settings allow the intended members to log in.
-2. Configure branch protection and per-environment settings.
+2. Configure branch protection and per-environment settings as described in [CI/CD and recovery](ci-cd.md).
 3. Build a commit that passed CI with the Vercel CLI. In production, after storing the DB encrypted, apply migrations over a direct connection and then publish the same build.
 4. Run the checks below on the production URL. For later DB changes, split adding and removing columns into separate releases so the app from before the switch keeps working.
 

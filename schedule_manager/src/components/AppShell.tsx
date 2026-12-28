@@ -170,7 +170,11 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
                     : "bg-slate-200 text-slate-700"
                 }`}
               >
-                {isAdmin ? "管理者" : "参加者"}
+                {isAdmin
+                  ? "管理者"
+                  : user.role === UserRole.ANNOTATOR
+                    ? "アノテーター"
+                    : "参加者"}
               </span>
             </div>
 

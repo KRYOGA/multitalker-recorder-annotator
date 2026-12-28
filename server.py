@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 import uvicorn
+import schedule
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -38,6 +39,8 @@ AI_CONFIG = ROOT / "ai_agents.json"
 CERT_DIR = ROOT / "certs"
 
 app = FastAPI()
+app.state.schedule = None
+app.include_router(schedule.router)
 
 # --- version stamps, so stale pages / a stale server are visible instead of silently misbehaving ---
 _build_cache: tuple[float, str] = (0.0, "")
@@ -102,6 +105,9 @@ def ai_agents_public() -> list[dict]:
             for k, a in load_ai_config().get("agents", {}).items()]
 
 
+# iPad video events after which the file does not cover the whole take
+VIDEO_CUT = {"upload_refused", "camera_ended", "camera_closed", "stopped_early", "no_stop_event", "error"}
+
 AI_SCENARIOS = ("none", "room", "laptop", "api")
 
 
@@ -121,7 +127,7 @@ class Hub:
     def public_devices(self) -> list[dict]:
         out = []
         for did, d in self.devices.items():
-            out.append({k: v for k, v in d.items() if k not in ("ws",)} | {"id": did})
+            out.append({k: v for k, v in d.items() if k not in ("ws", "assign")} | {"id": did})
         return sorted(out, key=lambda d: d.get("label", ""))
 
     def state(self) -> dict:
@@ -132,12 +138,12 @@ class Hub:
                 "id": s["meta"]["session_id"], "name": s["meta"]["name"], "mode": s["meta"]["mode"],
                 "state": s["state"], "started_at": s["meta"]["started_at_ms"],
                 "finished": sorted(s["finished"]), "members": sorted(s["members"].values()),
-                "markers": len(s["meta"]["markers"]),
+                "markers": len(s["meta"]["markers"]), "minutes": s["meta"].get("schedule", {}).get("durationMinutes"),
                 "ai": {k: s["meta"]["ai"].get(k) for k in ("scenario", "agent", "provider", "device")},
             }
         b = self.bridge
         return {"type": "state", "server_ms": now_ms(), "devices": self.public_devices(),
-                "session": sess, "last_session": self.last_session,
+                "scheduleEnabled": bool(app.state.schedule), "session": sess, "last_session": self.last_session,
                 "rotate": self.rotate, "ai_agents": self.ai_agents,
                 "ai_status": b.status if b else None, "build": static_build(), "update": UPDATE if UPDATE["available"] else None, "server_stale": server_src_hash() != SERVER_BOOT_HASH}
 
@@ -160,7 +166,7 @@ class Hub:
                 pass
 
     # ---------- session control ----------
-    async def start(self, name: str, mode: str, notes: str, ai: dict | None = None) -> str | None:
+    async def start(self, name: str, mode: str, notes: str, ai: dict | None = None, selection=None) -> str | None:
         async with self.lock:
             if self.session:
                 return "A session is already running."
@@ -196,6 +202,29 @@ class Hub:
                         return (f"No API key: set {agent_cfg.get('key_env')} in the terminal, then restart "
                                 "python server.py.")
 
+            booking = None
+            if selection is not None:
+                if not app.state.schedule or not isinstance(selection, dict):
+                    return "Schedule unavailable"
+                try:
+                    booking = app.state.schedule.select(selection, [l for l in labels if is_speaker(l)])
+                except HTTPException as exc:
+                    return exc.detail
+                name = f"{booking['team']}_{booking['sessionNumber']:02d}_{booking['sessionId']}"
+            else:   # scheduled sessions take their participant IDs from the scheduler
+                ids = {d["label"]: participant_id(d.get("speaker")) for d in armed.values() if has_participant(d)}
+                missing = sorted(label for label, pid in ids.items() if not pid)
+                if missing:
+                    return f"Set a three-letter participant ID for: {', '.join(missing)}"
+                used = list(ids.values())
+                same = sorted(label for label, pid in ids.items() if used.count(pid) > 1)
+                if same:
+                    return f"Participant IDs must differ: {', '.join(f'{label} {ids[label]}' for label in same)}"
+                # tools/ look a speaker up by device name or by ID, so one must not mean two devices
+                clash = sorted(pid for label, pid in ids.items() if pid != label and pid in labels)
+                if clash:
+                    return f"Participant ID is also another device's name: {', '.join(clash)}"
+
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             slug = re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-")[:40]
             sid = f"{stamp}_{slug}" if slug else stamp
@@ -214,12 +243,16 @@ class Hub:
                        "barge_in": bool(ai_cfg.get("barge_in")) if scenario == "api" else None,
                        "config": {k: v for k, v in (agent_cfg or {}).items() if k != "key_env"}},
             }
+            if booking:
+                meta["schedule"] = booking
             members, files = {}, {}
             for did, d in armed.items():
                 key = d["label"]
                 members[did] = key
+                # an iPad that was a speaker before still remembers that participant's ID
+                speaker = participant_id(d.get("speaker")) if has_participant(d) else ""
                 meta["devices"][key] = {
-                    "device_id": did, "label": key, "speaker_id": d.get("speaker", ""),
+                    "device_id": did, "label": key, "speaker_id": (booking or {}).get("devices", {}).get(key, speaker),
                     "sample_rate": d.get("sample_rate"), "channels": d.get("channels"),
                     "raw_file": f"{key}.f32", "wav_file": f"{key}.wav",
                     "mic": d.get("mic", ""), "clock_rtt_ms": d.get("rtt_ms"),
@@ -231,7 +264,10 @@ class Hub:
                     dev["channel_names"] = d["channel_names"]
                 if d.get("chirp_channel") is not None:
                     dev["chirp_channel"] = d["chirp_channel"]
-                if d.get("camera") == "on":
+                # "Face video" is on, even if the camera failed or is still opening: without this a lost video
+                # would look like an audio-only recording. Pages from before cam_wanted only report `camera`.
+                dev["video_expected"] = bool(d.get("cam_wanted")) or d.get("camera") in ("on", "error")
+                if dev["video_expected"]:
                     # face video: the file is named once the first chunk says which format it is
                     dev["video"] = {"file": None, "mime": None, "camera": d.get("cam", ""), "complete": False}
                 if scenario == "api" and did == ai_devs[0]:
@@ -291,12 +327,19 @@ class Hub:
             dev["ai_turns"] = ai_turns
         if "video" in dev:
             # the iPad sends "finished" only after the server confirmed every video chunk
-            self._close_video(did)
-            if isinstance(video, dict):
+            # (or refused one: then fewer chunks arrived than it recorded). A count below what arrived is an
+            # outdated report (e.g. stored before a page reload), so it cannot show that the rest arrived.
+            received = self._close_video(did)
+            video = video if isinstance(video, dict) else {}
+            if video:
                 dev["video"].update({k: video.get(k) for k in (
                     "mime", "chunks", "bytes", "slice_ms", "start_frame", "start_server_ms",
                     "width", "height", "frame_rate", "events")})
-            dev["video"]["complete"] = bool(dev["video"]["file"])
+            chunks, vevents = video.get("chunks"), video.get("events")
+            dev["video"]["complete"] = bool(
+                dev["video"]["file"] and isinstance(chunks, int) and 0 < chunks == received
+                and not any(isinstance(e, dict) and e.get("type") in VIDEO_CUT
+                            for e in (vevents if isinstance(vevents, list) else [])))
         f = s["files"].pop(did)
         f.flush()
         f.close()
@@ -334,6 +377,13 @@ class Hub:
         s = self.session
         s["meta"]["closed_at_ms"] = now_ms()
         self._save_meta()
+        if "schedule" in s["meta"]:
+            try:
+                problems = app.state.schedule.saved(s["meta"])
+                if problems:
+                    await self.to_admins({"type": "error", "text": "Re-record this take. " + "; ".join(problems)})
+            except OSError:
+                await self.to_admins({"type": "error", "text": "Audio saved. Register result manually in Schedule Manager."})
         self.last_session = s["meta"]["session_id"]
         self.session = None
         await self.to_admins({"type": "info", "text": f"Session saved: recordings/{self.last_session}"})
@@ -402,10 +452,13 @@ class Hub:
         st["next"] += 1
         return "ok"
 
-    def _close_video(self, did: str) -> None:
+    def _close_video(self, did: str) -> int:
+        """Close the device's video file; returns how many chunks were written to it."""
         st = self.session["vfiles"].pop(did, None) if self.session else None
-        if st:
-            st["f"].close()
+        if not st:
+            return 0
+        st["f"].close()
+        return st["next"]
 
 
 hub = Hub()
@@ -453,7 +506,16 @@ async def update_checker(repo: str, branch: str) -> None:
 
 def clean_label(s) -> str:
     """Device names are free text but end up in file names, so keep them filesystem-safe."""
-    return re.sub(r"[^A-Za-z0-9_-]+", "", str(s or ""))[:24]
+    label = re.sub(r"[^A-Za-z0-9_-]+", "", str(s or ""))[:24]
+    low = label.lower()
+    # "Center", "LAV" and "AI" mean the special devices; "Ai" stays a person's name (roleLabel in static/participant.js)
+    return low if low in ("center", "lav") or (label.startswith("AI") and is_ai(low)) else label
+
+
+def participant_id(s) -> str:
+    """The three-letter participant ID in capitals, or "" if it is missing or malformed."""
+    s = str(s or "").strip()
+    return s.upper() if re.fullmatch(r"[A-Za-z]{3}", s) else ""
 
 
 def is_ai(label) -> bool:
@@ -465,12 +527,17 @@ def is_speaker(label) -> bool:
     return bool(label) and label not in ("center", "lav") and not is_ai(label)
 
 
+def has_participant(d: dict) -> bool:
+    """A device that records one person. tools/loopback.py never does, whatever its name."""
+    return is_speaker(d.get("label")) and d.get("kind") != "loopback"
+
+
 # ---------------- HTTP routes ----------------
 @app.middleware("http")
 async def no_cache(request, call_next):
     # Safari caches scripts aggressively; always revalidate so iPads pick up updates.
     resp = await call_next(request)
-    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/schedule/") else "no-cache"
     return resp
 
 
@@ -554,16 +621,22 @@ async def ws_endpoint(ws: WebSocket):
                 else:
                     did = m["id"]
                     old = hub.devices.get(did, {})
+                    pending = old.pop("assign", None)   # set by the admin while this device was offline
+                    m |= pending or {}
                     m["label"] = clean_label(m.get("label")) or "device"
                     await ws.send_text(json.dumps({"type": "rotate", "on": hub.rotate, "epoch": hub.rotate_epoch}))
                     hub.devices[did] = old | {k: v for k, v in m.items() if k not in ("type", "role", "id")} \
                         | {"ws": ws, "online": True}
+                    if pending:
+                        await ws.send_text(json.dumps({"type": "assign", **pending}))
                     s = hub.session
                     # Reconnect during a session: tell the device which session is live.
                     if s and did in s["members"] and did not in s["finished"]:
                         await ws.send_text(json.dumps({"type": "resume", "sid": s["meta"]["session_id"],
                                                        "state": s["state"]}))
             elif t == "status" and role == "device":
+                if "label" in m:
+                    m["label"] = clean_label(m["label"]) or "device"
                 hub.devices.setdefault(did, {}).update({k: v for k, v in m.items() if k != "type"})
             elif t == "finished" and role == "device":
                 await hub.device_finished(did, m.get("sid"), m["frames"], m.get("events", []),
@@ -586,7 +659,7 @@ async def ws_endpoint(ws: WebSocket):
                     hub._save_meta()
             elif role == "admin":
                 if t == "start":
-                    err = await hub.start(m.get("name", ""), m.get("mode", "B"), m.get("notes", ""), m.get("ai"))
+                    err = await hub.start(m.get("name", ""), m.get("mode", "B"), m.get("notes", ""), m.get("ai"), m.get("selection"))
                     if err:
                         await ws.send_text(json.dumps({"type": "error", "text": err}))
                 elif t == "stop":
@@ -648,8 +721,16 @@ async def ws_endpoint(ws: WebSocket):
                     upd = {k: m[k] for k in ("label", "speaker") if k in m}
                     if "label" in upd:
                         upd["label"] = clean_label(upd["label"]) or "device"
-                    hub.devices[m["id"]].update(upd)
-                    await hub.to_device(m["id"], {"type": "assign", **upd})
+                    d, s = hub.devices[m["id"]], hub.session
+                    if s and s["state"] == "recording" and m["id"] in s["members"]:
+                        # session.json keeps the name and ID from the start; the iPad ignores changes too
+                        await ws.send_text(json.dumps({"type": "error", "text": "Device is recording; change its name or participant ID after the session."}))
+                        continue
+                    d.update(upd)
+                    if d.get("ws"):
+                        await hub.to_device(m["id"], {"type": "assign", **upd})
+                    else:
+                        d["assign"] = d.get("assign", {}) | upd   # delivered when it reconnects
     except WebSocketDisconnect:
         pass
     finally:
@@ -668,6 +749,11 @@ async def state_pusher():
 
 @app.on_event("startup")
 async def _startup():
+    app.state.schedule = schedule.configure(REC_DIR)
+    if app.state.schedule:
+        # a crash between saving session.json and writing the take file must not lose the result
+        await asyncio.to_thread(app.state.schedule.recover, REC_DIR)
+        app.state.sync_task = asyncio.create_task(app.state.schedule.worker())
     asyncio.create_task(state_pusher())
     if not ARGS.no_update_check:
         asyncio.create_task(update_checker(ARGS.repo, ARGS.branch))
