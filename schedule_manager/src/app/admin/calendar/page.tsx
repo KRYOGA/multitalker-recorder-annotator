@@ -1,6 +1,5 @@
 import { RecordingStatus } from "@prisma/client";
 import { AdminCalendar } from "@/components/AdminCalendar";
-import { AdminSubNav } from "@/components/AdminSubNav";
 import { AppShell } from "@/components/AppShell";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { computeGlobalOverlapPairs, getBufferedInterval, intervalsOverlap } from "@/lib/booking";
@@ -111,16 +110,13 @@ export default async function AdminCalendarPage() {
   return (
     <AppShell user={user} activePath="/admin/calendar">
       <div className="space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
-              Admin Calendar
-            </h1>
-            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              全参加者の空き時間と確定済みRecording、時間帯の重複警告を確認できます。
-            </p>
-          </div>
-          <AdminSubNav active="calendar" />
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+            Admin Calendar
+          </h1>
+          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+            全参加者の空き時間と確定済みRecording、時間帯の重複警告を確認できます。
+          </p>
         </div>
 
         <AdminCalendar

@@ -1,6 +1,5 @@
 import { requireAdmin } from "@/lib/auth-helpers";
 import { AppShell } from "@/components/AppShell";
-import { AdminSubNav } from "@/components/AdminSubNav";
 import { PlanPanel } from "@/components/PlanPanel";
 import { prisma } from "@/lib/prisma";
 import {
@@ -126,9 +125,8 @@ export default async function PlanPage() {
     })
     .sort((a, b) => a.sort - b.sort);
   return (
-    <AppShell user={user} activePath="/admin">
+    <AppShell user={user} activePath="/admin/plan">
       <main className="space-y-5 text-sm">
-        <AdminSubNav active="plan" />
         <h1 className="text-2xl font-bold">{project?.name ?? "録音計画"}</h1>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           {metrics.map(([label, value]) => (

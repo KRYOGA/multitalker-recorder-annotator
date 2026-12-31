@@ -12,7 +12,7 @@ function connection(value) {
     !url.hostname.endsWith(".neon.tech") ||
     !url.password ||
     url.pathname.length < 2 ||
-    !["require", "verify-full"].includes(url.searchParams.get("sslmode")) ||
+    url.searchParams.get("sslmode") !== "verify-full" ||
     [...url.searchParams.keys()].some(
       (k) =>
         ![
@@ -27,7 +27,7 @@ function connection(value) {
     url.searchParams.getAll("sslmode").length !== 1
   ) {
     throw Error(
-      "Use a standard Neon URL with TLS and no host or schema overrides.",
+      "Use a standard Neon URL with sslmode=verify-full and no host or schema overrides.",
     );
   }
   return url;

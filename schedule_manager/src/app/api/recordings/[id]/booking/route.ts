@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth-helpers";
 import { coverage, LEAD, loadContext, options } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
-import { confirmBookingSchema } from "@/lib/validation";
+import { assignNextPendingTheme } from "@/lib/theme-service";
+import { cancelBookingSchema, confirmBookingSchema } from "@/lib/validation";
 
 type Params = { params: Promise<{ id: string }> };
 const conflict = (error: string) =>
@@ -42,7 +43,9 @@ export async function POST(request: NextRequest, context: Params) {
         if (
           (parsed.data.proposalOnly && rec.status !== "DRAFT") ||
           (parsed.data.expectedStatus &&
-            rec.status !== parsed.data.expectedStatus)
+            rec.status !== parsed.data.expectedStatus) ||
+          (parsed.data.expectedSequence !== undefined &&
+            rec.calendarSequence !== parsed.data.expectedSequence)
         )
           return conflict(
             "別の管理者が日程を変更済みです。画面を更新してください。",
@@ -84,6 +87,10 @@ export async function POST(request: NextRequest, context: Params) {
             calendarSequence: { increment: 1 },
           },
         });
+        await assignNextPendingTheme(tx, {
+          teamId: rec.team.id,
+          recordingId: id,
+        });
         return NextResponse.json(updated);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -95,12 +102,32 @@ export async function POST(request: NextRequest, context: Params) {
   }
 }
 
-export async function DELETE(_request: NextRequest, context: Params) {
+export async function DELETE(request: NextRequest, context: Params) {
   const auth = await requireApiAdmin();
   if (auth.errorResponse) return auth.errorResponse;
   const { id } = await context.params;
+  // The body is optional; an empty body cancels without a revision check.
+  const text = await request.text().catch(() => "");
+  let raw: unknown = undefined;
+  try {
+    raw = text ? JSON.parse(text) : undefined;
+  } catch {
+    raw = null;
+  }
+  const parsed = cancelBookingSchema.safeParse(raw);
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "リクエスト形式が不正です。" },
+      { status: 400 },
+    );
+  const { expectedSequence } = parsed.data;
   const result = await prisma.recording.updateMany({
-    where: { id, status: "CONFIRMED", attempts: { none: { success: true } } },
+    where: {
+      id,
+      status: "CONFIRMED",
+      attempts: { none: { success: true } },
+      calendarSequence: expectedSequence,
+    },
     data: {
       status: "DRAFT",
       confirmedStartAt: null,
@@ -109,7 +136,17 @@ export async function DELETE(_request: NextRequest, context: Params) {
       calendarSequence: { increment: 1 },
     },
   });
-  return result.count
-    ? NextResponse.json({ id, status: "DRAFT" })
-    : conflict("キャンセル可能な予約がありません。");
+  if (result.count) return NextResponse.json({ id, status: "DRAFT" });
+  const current =
+    expectedSequence === undefined
+      ? null
+      : await prisma.recording.findUnique({
+          where: { id },
+          select: { calendarSequence: true },
+        });
+  return conflict(
+    current && current.calendarSequence !== expectedSequence
+      ? "別の管理者が日程を変更済みです。画面を更新してください。"
+      : "キャンセル可能な予約がありません。",
+  );
 }

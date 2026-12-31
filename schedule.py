@@ -34,6 +34,56 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def load(path):
+    """Read a JSON object; move an unreadable or malformed file aside as *.bad and return None."""
+    try:
+        data = read(path)
+        if isinstance(data, dict):
+            return data
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        pass
+    quarantine(path)
+    return None
+
+
+def quarantine(path):
+    log.error("Moving unreadable schedule file aside: %s", path.name)
+    try:
+        path.replace(path.with_name(path.name + ".bad"))
+    except OSError:
+        log.exception("Could not move %s aside", path.name)
+
+
+SID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def strings(value):
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def valid_row(row):
+    return (isinstance(row, dict)
+            and all(isinstance(row.get(k), str) and row[k] for k in ("sessionId", "version", "startTime", "team"))
+            and bool(SID.fullmatch(row["sessionId"]))
+            and is_int(row.get("sessionNumber")) and is_int(row.get("durationMinutes"))
+            and strings(row.get("participants")) and len(set(row["participants"])) == len(row["participants"])
+            and (row.get("participantNames") is None or (isinstance(row["participantNames"], list)
+                 and all(n is None or isinstance(n, str) for n in row["participantNames"])
+                 and len(row["participantNames"]) == len(row["participants"]))))
+
+
+def valid_take(item):
+    return (isinstance(item, dict) and isinstance(item.get("sessionId"), str) and SID.fullmatch(item["sessionId"])
+            and item.get("state") in ("review", "pending", "sent", "conflict")
+            and isinstance(item.get("body"), dict) and isinstance(item["body"].get("recordingId"), str))
+
+
 class Schedule:
     def __init__(self, root: Path, url: str, token: str, control_key: str):
         self.url = url.rstrip("/")
@@ -76,9 +126,13 @@ class Schedule:
             except (OSError, TransportError, ValueError) as exc:
                 if isinstance(exc, HTTPError) and exc.code < 500 and exc.code != 429:
                     raise HTTPException(502, f"Scheduler HTTP {exc.code}") from exc
-                if not path.exists():
+                cached = load(path)
+                if not cached or not isinstance(cached.get("sessions"), list) \
+                        or not all(valid_row(r) for r in cached["sessions"]):
                     raise HTTPException(503, "Offline and no cached schedule") from exc
-                return {**read(path), "cached": True}
+                return {**cached, "cached": True}
+            if not all(valid_row(r) for r in data["sessions"]):
+                raise HTTPException(502, "Scheduler returned invalid sessions")
             data.update(cached=False, fetchedAt=datetime.now(timezone.utc).isoformat())
             write(path, data)
             return data
@@ -86,16 +140,20 @@ class Schedule:
     def select(self, selection, labels):
         self.check(selection.get("key"))
         path = self.cache(selection.get("day"))
-        rows = read(path)["sessions"] if path.exists() else []
-        row = next((r for r in rows if r["version"] == selection.get("version")), None)
-        if not row:
+        rows = (load(path) or {}).get("sessions")
+        rows = rows if isinstance(rows, list) else []
+        row = next((r for r in rows if isinstance(r, dict) and r.get("version") == selection.get("version")), None)
+        if not row or not valid_row(row):
             raise HTTPException(409, "Refresh the schedule")
-        ids = selection.get("participants")
-        if (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)
-                or sorted(ids) != sorted(row["participants"]) or len(labels) != len(ids)):
-            raise HTTPException(409, "Check speaker assignments and armed devices")
-        row.pop("participantNames", None)  # IDs only in session.json
-        return {**row, "participants": ids, "devices": dict(zip(sorted(labels), ids))}
+        ids, expected = selection.get("participants"), selection.get("labels")
+        # The control page sends the device label next to each participant; the armed speakers must not
+        # have changed since the operator checked them.
+        if (not strings(ids) or sorted(ids) != sorted(row["participants"]) or not strings(expected)
+                or len(expected) != len(ids) or len(set(expected)) != len(expected)
+                or sorted(expected) != sorted(labels)):
+            raise HTTPException(409, "Speaker devices changed. Check speaker assignments and armed devices")
+        row = {k: v for k, v in row.items() if k != "participantNames"}  # IDs only in session.json
+        return {**row, "participants": ids, "devices": dict(zip(expected, ids)), "scheduler": self.root.name}
 
     def saved(self, meta):
         row = meta["schedule"]
@@ -103,20 +161,56 @@ class Schedule:
         sid = meta["session_id"]
         write(self.root / f"take-{sid}.json", {
             "sessionId": row["sessionId"], "state": "review",
+            # A page reload on an iPad ends its recording; only the part before the reload was uploaded.
             "incomplete": not meta["stopped_at_ms"] or any(
-                d.get("incomplete") or not d.get("frames") for d in meta["devices"].values()),
+                d.get("incomplete") or not d.get("frames") or any(
+                    isinstance(e, dict) and e.get("type") == "page_reloaded" for e in d.get("events") or [])
+                for d in meta["devices"].values()),
             "body": {"recordingId": sid, "startTime": row["startTime"], "version": row["version"],
                      "durationSeconds": max(0, round((end - meta["started_at_ms"]) / 1000))},
         })
 
+    def recover(self, rec_dir: Path):
+        """Recreate take files for closed scheduled sessions whose take was never written."""
+        for meta_path in sorted(rec_dir.glob("*/session.json")):
+            try:
+                meta = read(meta_path)
+                row = meta.get("schedule")
+                if (not isinstance(row, dict) or row.get("scheduler") != self.root.name
+                        or not meta.get("closed_at_ms") or not SID.fullmatch(meta.get("session_id", ""))):
+                    continue
+                if not (self.root / f"take-{meta['session_id']}.json").exists():
+                    self.saved(meta)
+                    log.warning("Restored schedule result for %s", meta["session_id"])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                log.warning("Skipping unreadable session %s", meta_path.parent.name)
+
+    def takes(self):
+        for path in sorted(self.root.glob("take-*.json")):
+            item = load(path)
+            if item is None:
+                continue
+            if not valid_take(item):
+                quarantine(path)
+                continue
+            yield path, item
+
+    def results(self):
+        items = [item for _, item in self.takes()][::-1]  # newest first
+        recent = {id(item) for item in [item for item in items if item["state"] == "sent"][:3]}
+        return [item for item in items if item["state"] != "sent" or id(item) in recent]
+
     def queue(self, sid, status):
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", sid) or status not in ("completed", "retry"):
+        if not SID.fullmatch(sid) or status not in ("completed", "retry"):
             raise HTTPException(400, "Invalid result")
         path = self.root / f"take-{sid}.json"
-        if not path.exists():
+        item = load(path)
+        if item is not None and not valid_take(item):
+            quarantine(path)
+            item = None
+        if item is None:
             raise HTTPException(404, "Unknown take")
-        item = read(path)
-        if item["state"] != "review" or (item["incomplete"] and status == "completed"):
+        if item["state"] != "review" or (item.get("incomplete", True) and status == "completed"):
             raise HTTPException(409, "Cannot submit this result")
         item["body"]["status"] = status
         item["state"] = "pending"
@@ -124,8 +218,7 @@ class Schedule:
         self.wake.set()
 
     async def flush(self):
-        for path in sorted(self.root.glob("take-*.json")):
-            item = read(path)
+        for path, item in list(self.takes()):
             if item["state"] != "pending":
                 continue
             try:
@@ -186,9 +279,7 @@ async def sessions(request: LocalRequest, day: date):
 
 @router.get("/schedule/results")
 async def results(request: LocalRequest):
-    sync = authorized(request)
-    items = [read(p) for p in sorted(sync.root.glob("take-*.json"), reverse=True)]
-    return [item for i, item in enumerate(items) if i < 3 or item["state"] != "sent"]
+    return authorized(request).results()
 
 
 @router.post("/schedule/results/{sid}/{status}")

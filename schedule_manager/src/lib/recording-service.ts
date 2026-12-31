@@ -34,6 +34,7 @@ export interface RecordingSummaryItem {
   searchStartDate: string | null;
   searchEndDate: string | null;
   status: RecordingStatus;
+  calendarSequence: number;
   confirmedStartAt: string | null;
   confirmedEndAt: string | null;
   createdAt: string;
@@ -92,6 +93,7 @@ export async function getAllRecordingsSummary(): Promise<
         ? utcToJstDateStr(rec.searchEndDate)
         : null,
       status: rec.status,
+      calendarSequence: rec.calendarSequence,
       confirmedStartAt: rec.confirmedStartAt
         ? rec.confirmedStartAt.toISOString()
         : null,
@@ -163,6 +165,7 @@ export async function getRecordingDetailWithCandidates(id: string) {
         ? utcToJstDateStr(recording.searchEndDate)
         : null,
       status: recording.status,
+      calendarSequence: recording.calendarSequence,
       confirmedStartAt: recording.confirmedStartAt
         ? recording.confirmedStartAt.toISOString()
         : null,

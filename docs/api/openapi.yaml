@@ -73,7 +73,7 @@ components:
       properties:
         sessionId: { type: string, description: Stable across retries }
         team: { type: string }
-        sessionNumber: { type: integer, minimum: 1, description: Team creation order at fetch time }
+        sessionNumber: { type: integer, minimum: 1, maximum: 12, description: 'Stored when the session is created; deleting a draft never renumbers the others' }
         startTime: { type: string, format: date-time, description: ISO UTC timestamp }
         durationMinutes: { type: integer }
         participants:

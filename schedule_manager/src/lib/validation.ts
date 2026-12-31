@@ -119,6 +119,9 @@ export const confirmBookingSchema = z.object({
   // The status the admin's screen showed. A stale screen gets 409 instead of
   // silently moving a booking another admin has just confirmed or changed.
   expectedStatus: z.enum(["DRAFT", "CONFIRMED", "CANCELLED"]).optional(),
+  // The booking revision (calendarSequence) the screen showed. The status alone
+  // still matches after another admin moves a confirmed booking.
+  expectedSequence: z.number().int().nonnegative().optional(),
   startAt: z
     .string()
     .datetime({ offset: true })
@@ -128,6 +131,11 @@ export const confirmBookingSchema = z.object({
       return !Number.isNaN(d.getTime()) && d.getTime() % (5 * 60 * 1000) === 0;
     }, "開始時刻は5分刻みで指定してください。"),
 });
+
+export const cancelBookingSchema = z
+  .object({ expectedSequence: z.number().int().nonnegative().optional() })
+  .default({});
+
 
 export const recordingStatusSchema = z.object({
   status: z.enum(["DRAFT", "CANCELLED"]),
@@ -191,3 +199,50 @@ export const recorderResult = z.object({
   durationSeconds: z.number().int().min(0).max(86400),
   status: z.enum(["completed", "retry"]),
 }).strict();
+
+const themeTitleSchema = z
+  .string()
+  .trim()
+  .min(1, "テーマ名は必須です。")
+  .max(200, "テーマ名は200文字以内で入力してください。");
+
+const themeDescriptionSchema = z
+  .string()
+  .trim()
+  .max(4000, "説明は4000文字以内で入力してください。")
+  .default("");
+
+export const themeActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("create"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    title: themeTitleSchema,
+    description: themeDescriptionSchema,
+  }),
+  z.object({
+    action: z.literal("update"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    position: z.number().int().positive("順番は1以上の整数で指定してください。"),
+    title: themeTitleSchema,
+    description: themeDescriptionSchema,
+  }),
+  z.object({
+    action: z.literal("delete"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    position: z.number().int().positive("順番は1以上の整数で指定してください。"),
+  }),
+  z.object({
+    action: z.literal("reorder"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    positions: z
+      .array(z.number().int().positive("順番は1以上の整数で指定してください。"))
+      .min(1, "並び順を指定してください。"),
+  }),
+  z.object({
+    action: z.literal("import_csv"),
+    csv: z
+      .string()
+      .min(1, "CSVデータを指定してください。")
+      .max(500_000, "CSVデータが大きすぎます。"),
+  }),
+]);

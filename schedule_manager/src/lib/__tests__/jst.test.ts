@@ -3,6 +3,8 @@ import {
   addJstDays,
   formatJstDateLabel,
   getJstWeekDates,
+  getJstMonthDates,
+  jstMonthStart,
   isTenMinuteTick,
   jstDateEndExclusiveToUtc,
   jstDateStartToUtc,
@@ -52,5 +54,22 @@ describe("jst helpers", () => {
     expect(isTenMinuteTick(jstDateTimeToUtc("2026-12-15", "10:20"))).toBe(true);
     expect(isTenMinuteTick(new Date("2026-12-15T01:25:00.000Z"))).toBe(false);
     expect(isTenMinuteTick(new Date("2026-12-15T01:20:10.000Z"))).toBe(false);
+  });
+});
+
+describe("JST month navigation", () => {
+  it("moves from a long month to February without skipping days", () => {
+    expect(jstMonthStart("2027-01-31", 1)).toBe("2027-02-01");
+    expect(getJstMonthDates("2027-02-01")).toHaveLength(28);
+    const leap = getJstMonthDates("2028-02-15");
+    expect(leap).toHaveLength(29);
+    expect(leap[0]).toBe("2028-02-01");
+    expect(leap[28]).toBe("2028-02-29");
+  });
+
+  it("crosses year boundaries in either direction", () => {
+    expect(jstMonthStart("2026-12-31", 1)).toBe("2027-01-01");
+    expect(jstMonthStart("2027-01-01", -1)).toBe("2026-12-01");
+    expect(getJstMonthDates("2026-12-31")[30]).toBe("2026-12-31");
   });
 });

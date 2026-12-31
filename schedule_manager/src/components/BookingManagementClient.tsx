@@ -129,6 +129,7 @@ export function BookingManagementClient({
           startAt,
           directlyConfirmed,
           expectedStatus: modalRec.status,
+          expectedSequence: modalRec.calendarSequence,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -157,6 +158,8 @@ export function BookingManagementClient({
     try {
       const res = await fetch(`/api/recordings/${rec.id}/booking`, {
         method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedSequence: rec.calendarSequence }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
