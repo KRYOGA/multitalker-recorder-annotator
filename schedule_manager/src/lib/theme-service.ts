@@ -3,7 +3,11 @@ import { parse } from "csv-parse/sync";
 import { prisma } from "./prisma";
 
 export const MAX_THEMES_PER_TEAM = 12;
-const EXPECTED_CSV_HEADER = ["team", "order", "title", "description"] as const;
+const EXPECTED_CSV_HEADERS = [
+  ["team", "order", "title", "pro", "con"],
+  ["team", "order", "title", "pro", "con", "description"],
+  ["team", "order", "title", "description"],
+] as const;
 
 export type ThemeItemStatus = "COMPLETED" | "BOOKED" | "RETRY" | "PENDING";
 
@@ -13,6 +17,8 @@ export interface ThemeItem {
   order: number;
   title: string;
   description: string;
+  pro: string;
+  con: string;
   status: ThemeItemStatus;
   recordingId?: string;
   sessionNumber?: number | null;
@@ -47,6 +53,8 @@ export interface ParsedCsvThemeRow {
   order: number;
   title: string;
   description: string;
+  pro: string;
+  con: string;
   lineNumber: number;
 }
 
@@ -91,29 +99,35 @@ export function parseThemesCsv(csv: string): ParsedCsvThemeRow[] {
     }) as string[][];
   } catch {
     throw new ThemeError(
-      "CSVの形式が不正です。team,order,title,description の4列で指定してください。",
+      "CSVの形式が不正です。team,order,title,pro,con（または description を含む形式）で指定してください。",
       400,
     );
   }
 
   if (records.length === 0) {
     throw new ThemeError(
-      "CSVヘッダーは team,order,title,description の形式にしてください。",
+      "CSVヘッダーは team,order,title,pro,con の形式にしてください。",
       400,
     );
   }
 
   const header = records[0].map((cell) => cell.trim());
-  const headerValid =
-    header.length === EXPECTED_CSV_HEADER.length &&
-    EXPECTED_CSV_HEADER.every((col, idx) => header[idx] === col);
+  const matchedHeader = EXPECTED_CSV_HEADERS.find(
+    (candidate) =>
+      header.length === candidate.length &&
+      candidate.every((col, idx) => header[idx] === col),
+  );
 
-  if (!headerValid) {
+  if (!matchedHeader) {
     throw new ThemeError(
-      "CSVヘッダーは team,order,title,description の形式にしてください。",
+      "CSVヘッダーは team,order,title,pro,con（または team,order,title,pro,con,description / team,order,title,description）の形式にしてください。",
       400,
     );
   }
+
+  const proIdx = header.indexOf("pro");
+  const conIdx = header.indexOf("con");
+  const descIdx = header.indexOf("description");
 
   const rows: ParsedCsvThemeRow[] = [];
   const seenTitles = new Map<string, number>();
@@ -125,7 +139,9 @@ export function parseThemesCsv(csv: string): ParsedCsvThemeRow[] {
     const team = (raw[0] ?? "").trim();
     const orderRaw = (raw[1] ?? "").trim();
     const title = normalizeThemeTitle(raw[2] ?? "");
-    const description = (raw[3] ?? "").trim();
+    const pro = proIdx >= 0 ? (raw[proIdx] ?? "").trim() : "";
+    const con = conIdx >= 0 ? (raw[conIdx] ?? "").trim() : "";
+    const description = descIdx >= 0 ? (raw[descIdx] ?? "").trim() : "";
 
     if (title.length === 0) {
       continue;
@@ -146,6 +162,13 @@ export function parseThemesCsv(csv: string): ParsedCsvThemeRow[] {
     if (title.length > 200) {
       throw new ThemeError(
         `${lineNumber}行目: title は200文字以内で入力してください。`,
+        400,
+      );
+    }
+
+    if (pro.length > 2000 || con.length > 2000) {
+      throw new ThemeError(
+        `${lineNumber}行目: pro/con は2000文字以内で入力してください。`,
         400,
       );
     }
@@ -176,7 +199,7 @@ export function parseThemesCsv(csv: string): ParsedCsvThemeRow[] {
     }
     seenTeamOrders.set(teamOrderKey, lineNumber);
 
-    rows.push({ team, order, title, description, lineNumber });
+    rows.push({ team, order, title, description, pro, con, lineNumber });
   }
 
   if (rows.length === 0) {
@@ -253,6 +276,8 @@ async function applyPendingPositionMoves(
       position: true,
       title: true,
       description: true,
+      pro: true,
+      con: true,
       createdById: true,
     },
   });
@@ -267,6 +292,8 @@ async function applyPendingPositionMoves(
       position: move.to,
       title: row.title,
       description: row.description,
+      pro: row.pro,
+      con: row.con,
       createdById: row.createdById,
     };
   });
@@ -364,7 +391,7 @@ export async function getThemesOverview(
         sessionNumber: true,
         status: true,
         topic: {
-          select: { title: true, description: true },
+          select: { title: true, description: true, pro: true, con: true },
         },
         attempts: {
           select: { success: true },
@@ -378,6 +405,8 @@ export async function getThemesOverview(
         position: true,
         title: true,
         description: true,
+        pro: true,
+        con: true,
       },
     }),
   ]);
@@ -430,6 +459,8 @@ export async function getThemesOverview(
         order: items.length + 1,
         title: rec.topic.title,
         description: rec.topic.description,
+        pro: rec.topic.pro,
+        con: rec.topic.con,
         status,
         recordingId: rec.id,
         sessionNumber: rec.sessionNumber,
@@ -443,6 +474,8 @@ export async function getThemesOverview(
         order: items.length + 1,
         title: pending.title,
         description: pending.description,
+        pro: pending.pro,
+        con: pending.con,
         status: "PENDING",
         position: pending.position,
       });
@@ -479,6 +512,8 @@ export async function createPendingTheme(
     teamId: string;
     title: string;
     description: string;
+    pro: string;
+    con: string;
     createdById: string;
   },
 ) {
@@ -492,6 +527,8 @@ export async function createPendingTheme(
 
   const title = normalizeThemeTitle(input.title);
   const description = input.description.trim();
+  const pro = input.pro.trim();
+  const con = input.con.trim();
 
   const counts = await countTeamThemes(tx, input.teamId);
   if (counts.total >= MAX_THEMES_PER_TEAM) {
@@ -516,6 +553,8 @@ export async function createPendingTheme(
       position: nextPosition,
       title,
       description,
+      pro,
+      con,
       createdById: input.createdById,
     },
   });
@@ -528,6 +567,8 @@ export async function updatePendingTheme(
     position: number;
     title: string;
     description: string;
+    pro: string;
+    con: string;
   },
 ) {
   const existing = await tx.pendingTheme.findUnique({
@@ -542,6 +583,8 @@ export async function updatePendingTheme(
 
   const title = normalizeThemeTitle(input.title);
   const description = input.description.trim();
+  const pro = input.pro.trim();
+  const con = input.con.trim();
 
   await assertTitleUnique(tx, title, {
     teamId: input.teamId,
@@ -552,7 +595,7 @@ export async function updatePendingTheme(
     where: {
       teamId_position: { teamId: input.teamId, position: input.position },
     },
-    data: { title, description },
+    data: { title, description, pro, con },
   });
 }
 
@@ -670,6 +713,8 @@ export async function importThemesCsv(
         position: nextPos,
         title: row.title,
         description: row.description,
+        pro: row.pro,
+        con: row.con,
         createdById: input.createdById,
       });
       nextPos += 1;
@@ -711,6 +756,8 @@ export async function assignNextPendingTheme(
       recordingId: input.recordingId,
       title: next.title,
       description: next.description,
+      pro: next.pro,
+      con: next.con,
     },
   });
 

@@ -45,6 +45,8 @@ export async function POST(request: Request) {
               teamId: data.teamId,
               title: data.title,
               description: data.description,
+              pro: data.pro,
+              con: data.con,
               createdById: auth.user.id,
             });
           case "update":
@@ -53,6 +55,8 @@ export async function POST(request: Request) {
               position: data.position,
               title: data.title,
               description: data.description,
+              pro: data.pro,
+              con: data.con,
             });
           case "delete":
             await deletePendingTheme(tx, {
