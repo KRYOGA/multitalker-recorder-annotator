@@ -19,3 +19,5 @@ next-env.d.ts
 .vercel/
 
 /docs/topics.local.md
+
+/docs/*.local.csv
