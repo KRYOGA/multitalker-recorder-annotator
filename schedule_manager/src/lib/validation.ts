@@ -210,6 +210,14 @@ const themeDescriptionSchema = z
   .string()
   .trim()
   .max(4000, "説明は4000文字以内で入力してください。")
+  .optional()
+  .default("");
+
+const themeOpinionSchema = z
+  .string()
+  .trim()
+  .max(2000, "賛成・反対の意見は2000文字以内で入力してください。")
+  .optional()
   .default("");
 
 export const themeActionSchema = z.discriminatedUnion("action", [
@@ -218,6 +226,8 @@ export const themeActionSchema = z.discriminatedUnion("action", [
     teamId: z.string().min(1, "チームを指定してください。"),
     title: themeTitleSchema,
     description: themeDescriptionSchema,
+    pro: themeOpinionSchema,
+    con: themeOpinionSchema,
   }),
   z.object({
     action: z.literal("update"),
@@ -225,6 +235,8 @@ export const themeActionSchema = z.discriminatedUnion("action", [
     position: z.number().int().positive("順番は1以上の整数で指定してください。"),
     title: themeTitleSchema,
     description: themeDescriptionSchema,
+    pro: themeOpinionSchema,
+    con: themeOpinionSchema,
   }),
   z.object({
     action: z.literal("delete"),

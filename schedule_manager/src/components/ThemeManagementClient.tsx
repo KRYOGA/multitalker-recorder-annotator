@@ -30,6 +30,8 @@ interface ThemeItem {
   order: number;
   title: string;
   description: string | null;
+  pro: string;
+  con: string;
   status: ThemeStatus;
   recordingId?: string;
   sessionNumber?: number | null;
@@ -114,11 +116,15 @@ export function ThemeManagementClient() {
 
   // Add form state
   const [newTitle, setNewTitle] = useState("");
+  const [newPro, setNewPro] = useState("");
+  const [newCon, setNewCon] = useState("");
   const [newDescription, setNewDescription] = useState("");
 
   // Inline edit state
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [editPro, setEditPro] = useState("");
+  const [editCon, setEditCon] = useState("");
   const [editDescription, setEditDescription] = useState("");
 
   // Drag-and-drop state (pending items only)
@@ -225,6 +231,8 @@ export function ThemeManagementClient() {
         action: "create",
         teamId: selectedTeam.id,
         title,
+        pro: newPro.trim(),
+        con: newCon.trim(),
         description: newDescription.trim(),
       },
       `「${title}」を ${selectedTeam.name} の待機キューに追加しました。`,
@@ -232,6 +240,8 @@ export function ThemeManagementClient() {
     );
     if (ok) {
       setNewTitle("");
+      setNewPro("");
+      setNewCon("");
       setNewDescription("");
     }
   };
@@ -240,12 +250,16 @@ export function ThemeManagementClient() {
     clearFeedback();
     setEditingKey(item.id);
     setEditTitle(item.title);
+    setEditPro(item.pro ?? "");
+    setEditCon(item.con ?? "");
     setEditDescription(item.description ?? "");
   };
 
   const cancelEdit = () => {
     setEditingKey(null);
     setEditTitle("");
+    setEditPro("");
+    setEditCon("");
     setEditDescription("");
   };
 
@@ -262,6 +276,8 @@ export function ThemeManagementClient() {
         teamId: selectedTeam.id,
         position: item.position,
         title,
+        pro: editPro.trim(),
+        con: editCon.trim(),
         description: editDescription.trim(),
       },
       `「${title}」を更新しました。`,
@@ -652,16 +668,17 @@ export function ThemeManagementClient() {
                 <tr>
                   <th className="w-20 px-4 py-2.5">順番</th>
                   <th className="min-w-[200px] px-4 py-2.5">テーマ名</th>
-                  <th className="min-w-[240px] px-4 py-2.5">説明</th>
-                  <th className="w-32 px-4 py-2.5">状態</th>
-                  <th className="w-44 px-4 py-2.5 text-right">操作</th>
+                  <th className="min-w-[200px] px-4 py-2.5">賛成</th>
+                  <th className="min-w-[200px] px-4 py-2.5">反対</th>
+                  <th className="w-28 px-4 py-2.5">状態</th>
+                  <th className="w-40 px-4 py-2.5 text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {selectedTeam.items.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={5}
+                      colSpan={6}
                       className="px-4 py-8 text-center text-sm text-slate-500"
                     >
                       このチームにはまだテーマが登録されていません。下のフォームまたはCSV取り込みから追加できます。
@@ -773,19 +790,37 @@ export function ThemeManagementClient() {
                         <td className="px-4 py-3 text-slate-600">
                           {isEditing ? (
                             <textarea
-                              value={editDescription}
-                              onChange={(e) =>
-                                setEditDescription(e.target.value)
-                              }
+                              value={editPro}
+                              onChange={(e) => setEditPro(e.target.value)}
                               rows={2}
                               className="w-full rounded-lg border border-indigo-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                              placeholder="説明（任意）"
+                              placeholder="賛成の視点（任意）"
                               disabled={busy}
-                              maxLength={1000}
+                              maxLength={2000}
                             />
-                          ) : item.description ? (
-                            <p className="whitespace-pre-line text-xs leading-relaxed sm:text-sm">
-                              {item.description}
+                          ) : item.pro ? (
+                            <p className="whitespace-pre-line text-xs leading-relaxed">
+                              {item.pro}
+                            </p>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3 text-slate-600">
+                          {isEditing ? (
+                            <textarea
+                              value={editCon}
+                              onChange={(e) => setEditCon(e.target.value)}
+                              rows={2}
+                              className="w-full rounded-lg border border-indigo-300 px-2.5 py-1.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                              placeholder="反対の視点（任意）"
+                              disabled={busy}
+                              maxLength={2000}
+                            />
+                          ) : item.con ? (
+                            <p className="whitespace-pre-line text-xs leading-relaxed">
+                              {item.con}
                             </p>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
@@ -924,7 +959,7 @@ export function ThemeManagementClient() {
                   件に達しているため、新しいテーマを追加できません。待機中のテーマを削除すると追加できます。
                 </p>
               ) : (
-                <div className="grid gap-3 md:grid-cols-[1fr_1.4fr_auto] md:items-end">
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-[1.2fr_1fr_1fr_auto] lg:items-end">
                   <div>
                     <label
                       htmlFor="new-theme-title"
@@ -945,19 +980,37 @@ export function ThemeManagementClient() {
                   </div>
                   <div>
                     <label
-                      htmlFor="new-theme-description"
+                      htmlFor="new-theme-pro"
                       className="mb-1 block text-xs font-medium text-slate-600"
                     >
-                      説明（任意）
+                      賛成（任意）
                     </label>
                     <input
-                      id="new-theme-description"
+                      id="new-theme-pro"
                       type="text"
-                      value={newDescription}
-                      onChange={(e) => setNewDescription(e.target.value)}
-                      placeholder="会話の観点や補足メモ"
+                      value={newPro}
+                      onChange={(e) => setNewPro(e.target.value)}
+                      placeholder="賛成側の視点"
                       disabled={busy}
-                      maxLength={1000}
+                      maxLength={2000}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="new-theme-con"
+                      className="mb-1 block text-xs font-medium text-slate-600"
+                    >
+                      反対（任意）
+                    </label>
+                    <input
+                      id="new-theme-con"
+                      type="text"
+                      value={newCon}
+                      onChange={(e) => setNewCon(e.target.value)}
+                      placeholder="反対側の視点"
+                      disabled={busy}
+                      maxLength={2000}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 disabled:opacity-50"
                     />
                   </div>
@@ -988,7 +1041,7 @@ export function ThemeManagementClient() {
                 CSV一括取り込み
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                ヘッダー <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">team,order,title,description</code> のUTF-8形式CSVを読み込みます。タイトルが空の行は無視され、重複テーマや1チーム12件超過がある場合は全体がエラーとして拒否されます。
+                ヘッダー <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">team,order,title,pro,con</code>（後方互換: <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">team,order,title,description</code>）のUTF-8形式CSVを読み込みます。タイトルが空の行は無視され、重複テーマや1チーム12件超過がある場合は全体がエラーとして拒否されます。
               </p>
             </div>
           </div>

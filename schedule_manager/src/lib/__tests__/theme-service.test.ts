@@ -70,6 +70,8 @@ describe("parseThemesCsv", () => {
         order: 1,
         title: "生成AIの活用",
         description: "",
+        pro: "",
+        con: "",
         lineNumber: 3,
       },
       {
@@ -77,6 +79,8 @@ describe("parseThemesCsv", () => {
         order: 2,
         title: "リモートワーク, 生産性",
         description: "利点と課題を議論",
+        pro: "",
+        con: "",
         lineNumber: 2,
       },
       {
@@ -84,7 +88,27 @@ describe("parseThemesCsv", () => {
         order: 3,
         title: "都市交通",
         description: "自転車, 電車, バスの比較",
+        pro: "",
+        con: "",
         lineNumber: 5,
+      },
+    ]);
+  });
+
+  it("parses team,order,title,pro,con CSV format", () => {
+    const csv =
+      "team,order,title,pro,con\n" +
+      "A,1,テーマA,賛成の理由,反対の理由\n";
+
+    expect(parseThemesCsv(csv)).toEqual([
+      {
+        team: "A",
+        order: 1,
+        title: "テーマA",
+        description: "",
+        pro: "賛成の理由",
+        con: "反対の理由",
+        lineNumber: 2,
       },
     ]);
   });
