@@ -199,3 +199,50 @@ export const recorderResult = z.object({
   durationSeconds: z.number().int().min(0).max(86400),
   status: z.enum(["completed", "retry"]),
 }).strict();
+
+const themeTitleSchema = z
+  .string()
+  .trim()
+  .min(1, "テーマ名は必須です。")
+  .max(200, "テーマ名は200文字以内で入力してください。");
+
+const themeDescriptionSchema = z
+  .string()
+  .trim()
+  .max(4000, "説明は4000文字以内で入力してください。")
+  .default("");
+
+export const themeActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("create"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    title: themeTitleSchema,
+    description: themeDescriptionSchema,
+  }),
+  z.object({
+    action: z.literal("update"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    position: z.number().int().positive("順番は1以上の整数で指定してください。"),
+    title: themeTitleSchema,
+    description: themeDescriptionSchema,
+  }),
+  z.object({
+    action: z.literal("delete"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    position: z.number().int().positive("順番は1以上の整数で指定してください。"),
+  }),
+  z.object({
+    action: z.literal("reorder"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    positions: z
+      .array(z.number().int().positive("順番は1以上の整数で指定してください。"))
+      .min(1, "並び順を指定してください。"),
+  }),
+  z.object({
+    action: z.literal("import_csv"),
+    csv: z
+      .string()
+      .min(1, "CSVデータを指定してください。")
+      .max(500_000, "CSVデータが大きすぎます。"),
+  }),
+]);

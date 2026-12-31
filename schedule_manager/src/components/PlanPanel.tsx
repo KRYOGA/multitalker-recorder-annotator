@@ -146,7 +146,7 @@ export function PlanPanel({
       {message && (
         <p
           role="status"
-          className="sticky top-16 z-10 rounded-lg bg-slate-900 p-3 text-white"
+          className="sticky top-16 z-10 md:top-28 rounded-lg bg-slate-900 p-3 text-white"
         >
           {message}
         </p>

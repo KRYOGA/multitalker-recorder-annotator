@@ -4,7 +4,7 @@ import { AvailabilityCalendar } from "@/components/AvailabilityCalendar";
 import { requireAuth } from "@/lib/auth-helpers";
 import {
   getJstTodayStr,
-  getJstWeekDates,
+  getJstMonthDates,
   jstDateEndExclusiveToUtc,
   jstDateStartToUtc,
 } from "@/lib/jst";
@@ -15,9 +15,9 @@ export const dynamic = "force-dynamic";
 export default async function AvailabilityPage() {
   const user = await requireAuth();
   const today = getJstTodayStr();
-  const weekDates = getJstWeekDates(today);
-  const rangeStart = jstDateStartToUtc(weekDates[0]);
-  const rangeEnd = jstDateEndExclusiveToUtc(weekDates[weekDates.length - 1]);
+  const monthDates = getJstMonthDates(today);
+  const rangeStart = jstDateStartToUtc(monthDates[0]);
+  const rangeEnd = jstDateEndExclusiveToUtc(monthDates[monthDates.length - 1]);
 
   const [availabilities, confirmedRecordings] = await Promise.all([
     prisma.availability.findMany({

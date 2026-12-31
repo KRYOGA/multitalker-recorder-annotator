@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth-helpers";
 import { coverage, LEAD, loadContext, options } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
+import { assignNextPendingTheme } from "@/lib/theme-service";
 import { cancelBookingSchema, confirmBookingSchema } from "@/lib/validation";
 
 type Params = { params: Promise<{ id: string }> };
@@ -85,6 +86,10 @@ export async function POST(request: NextRequest, context: Params) {
             supervisorIds,
             calendarSequence: { increment: 1 },
           },
+        });
+        await assignNextPendingTheme(tx, {
+          teamId: rec.team.id,
+          recordingId: id,
         });
         return NextResponse.json(updated);
       },

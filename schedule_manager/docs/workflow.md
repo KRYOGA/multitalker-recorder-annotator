@@ -1,4 +1,4 @@
-# Recording scheduling and recording workflow
+****# Recording scheduling and recording workflow
 
 Seven speakers form seven fixed teams, and each team records 12 sessions. The goal is **to complete all 84 sessions and collect 28 hours of net audio**. This plan exceeds the minimum target of 26 hours.
 
