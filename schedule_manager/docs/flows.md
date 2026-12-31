@@ -54,10 +54,12 @@ flowchart LR
 | --- | --- | --- | --- |
 | Not signed in | None | `/login`, `/api/auth/*`, `/api/health` | — |
 | Participant (`PARTICIPANT`) | `requireAuth` / `requireApiAuth` | `/`, `/availability`, `/recordings/[id]`, `GET /api/recordings*`, `/api/availabilities*` (own slots only) | Pages redirect to `/login`; APIs return 401 |
-| Admin (`ADMIN`) | `requireAdmin` / `requireApiAdmin` | `/admin/*`, `/recordings/new`, `/recordings/[id]/edit`, `/api/admin/*`, creating / editing / deleting / confirming / cancelling / aborting Recordings | Pages redirect to `/`; APIs return 403 |
+| Annotator (`ANNOTATOR`) | Participant checks plus `getSessionUser` and `LAUNCH_ROLES` for launch | All participant operations plus `GET /annotator/launch` | For a valid launch request, signed-out users go to `/login` and signed-in participants receive 403 |
+| Admin (`ADMIN`) | `requireAdmin` / `requireApiAdmin` | `/admin/*`, `/recordings/new`, `/recordings/[id]/edit`, `/api/admin/*`, creating / editing / deleting / confirming / cancelling / aborting Recordings, and `GET /annotator/launch` | Pages redirect to `/`; APIs return 403 |
 | Recording server | `requireRecorder` (`lib/recorder.ts`). Constant-time comparison of `Authorization: Bearer <RECORDER_API_TOKEN>`. Token must be at least 32 characters | `/api/recorder/sessions`, `/api/recorder/sessions/[id]/result` | 401 |
 | Scheduled job | `CRON_SECRET` (`Authorization: Bearer` or `x-cron-secret`), or an admin session | `/api/cron/reminders` | 401 |
 
+- Both `ANNOTATOR` and `ADMIN` can launch the annotation tool via `GET /annotator/launch`. The handler validates the return URL and state before checking the session.
 - Users are registered as `PARTICIPANT` on first sign-in. Emails listed in `ADMIN_EMAILS` are promoted to `ADMIN` by the `createUser` event and the `signIn` callback.
 - Topic names and descriptions are read only by the admin page `/admin/plan` and the recording server API. Screens and APIs used by participants (dashboard, recording details, `/api/recordings*`, `/api/availabilities*`) never reference the `Topic` table.
 
@@ -153,6 +155,8 @@ flowchart TD
 </details>
 
 ### 4.2 Registering Availability
+
+Concurrent requests can each miss the other’s uncommitted availability and save overlapping slots ([#24](https://github.com/human-ai-lab/multitalker-recorder/issues/24)).
 
 Availability is stored per user and reused across all teams the user belongs to. The calendar draws only the 09:00–22:00 rows, and the browser also checks that the end is after the start and that the slot is at least 20 minutes, but the authoritative check is zod on the server.
 
@@ -324,7 +328,7 @@ flowchart TD
   D --> NT["/admin/notifications Notifications<br>NotificationsClient"]
   D --> AV["/availability My availability"]
 
-  U -- "Promote / demote" --> U1["PATCH /api/admin/users/[id]/role"]
+  U -- "Change role" --> U1["PATCH /api/admin/users/[id]/role"]
   T -- "Create / edit / delete" --> T1["POST /api/admin/teams<br>PATCH, DELETE /api/admin/teams/[id]"]
   N -- "Create 1-12 at once" --> N1["POST /api/recordings"]
   P -- "Target period / topics / results" --> P1["POST /api/admin/plan"]
@@ -367,7 +371,7 @@ The typical order of daily operations:
 ### 5.2 Permission Management
 
 <details>
-<summary>Sequence diagram: promoting to and demoting from admin (PATCH /api/admin/users/[id]/role)</summary>
+<summary>Sequence diagram: changing a user’s role (PATCH /api/admin/users/[id]/role)</summary>
 <description>
 
 ```mermaid
@@ -380,8 +384,8 @@ sequenceDiagram
   participant Z as updateUserRoleSchema
   participant DB as PostgreSQL (Prisma)
 
-  A->>B: 「管理者にする」 (Make admin) or 「参加者に戻す」 (Revert to participant)
-  B->>RH: PATCH role = ADMIN or PARTICIPANT
+  A->>B: Select the target role
+  B->>RH: PATCH role = ADMIN, ANNOTATOR or PARTICIPANT
   RH->>AH: Check session and role
   alt Not signed in
     RH-->>B: 401
@@ -401,22 +405,19 @@ sequenceDiagram
   else Demoting an initial admin from ADMIN_EMAILS
     RH-->>B: 400
   end
-  alt Promote (ADMIN)
-    RH->>DB: Update role
-  else Demote (PARTICIPANT)
-    RH->>DB: BEGIN (Serializable)
-    RH->>DB: Count CONFIRMED recordings not yet ended whose supervisorIds include the target
-    alt 1 or more
-      RH->>DB: ROLLBACK
-      RH-->>B: 409 Reassign supervision before demoting
-    end
-    RH->>DB: Update role
-    RH->>DB: COMMIT
-    alt Serialization failure (P2034)
-      RH-->>B: 409 Reload and retry
+  RH->>DB: BEGIN (Serializable)
+  opt Target role is ANNOTATOR or PARTICIPANT
+    RH->>DB: Count CONFIRMED recordings with this supervisor and an end time after now
+    break One or more assignments
+      RH-->>B: 409 Reassign supervision before changing the role
     end
   end
-  RH-->>B: 200 user
+  RH->>DB: Update role and commit
+  alt Serialization failure (P2034)
+    RH-->>B: 409 Reload and retry
+  else Success
+    RH-->>B: 200 user
+  end
   Note over RH,DB: The check and the update run in the same transaction so that supervision confirmed concurrently is not missed
 ```
 
@@ -704,6 +705,10 @@ sequenceDiagram
 
 ### 5.7 Cancel, Abort, and Resume
 
+Both `BookingControls` and `BookingManagementClient` send the displayed `calendarSequence` as `expectedSequence`. The API currently accepts requests without it and skips the revision check, so a stale request can cancel a newer booking ([#23](https://github.com/human-ai-lab/multitalker-recorder/issues/23)).
+
+Abort and resume do not check the displayed status or revision. A stale screen can therefore clear a booking that another admin just confirmed or changed ([#22](https://github.com/human-ai-lab/multitalker-recorder/issues/22)).
+
 <details>
 <summary>Sequence diagram: cancelling a booking (DELETE booking) and abort / resume (POST status)</summary>
 <description>
@@ -715,21 +720,34 @@ sequenceDiagram
   participant UI as Browser (BookingControls , BookingManagementClient)
   participant RH as Route Handler
   participant AH as requireApiAdmin
-  participant Z as recordingStatusSchema
+  participant Z as cancelBookingSchema / recordingStatusSchema
   participant DB as PostgreSQL (Prisma)
 
   alt Cancel booking (back to rescheduling)
     A->>UI: 「予約をキャンセル」 (Cancel booking) → confirm
-    UI->>RH: DELETE /api/recordings/[id]/booking
+    UI->>RH: DELETE /api/recordings/[id]/booking { expectedSequence }
     RH->>AH: Check session and role
-    alt Not signed in / not ADMIN
+    break Not signed in / not ADMIN
       RH-->>UI: 401 / 403
     end
-    RH->>DB: updateMany (CONFIRMED and no successful Attempt) → DRAFT, clear confirmed time and supervisors, calendarSequence + 1
-    alt 0 rows
-      RH-->>UI: 409 No cancellable booking
+    RH->>Z: Validate cancellation body
+    break Invalid body
+      RH-->>UI: 400
     end
-    RH-->>UI: 200 status DRAFT
+    RH->>DB: updateMany where CONFIRMED, no successful Attempt and sequence matches if supplied
+    alt One row updated
+      Note over DB: Set DRAFT, clear confirmed times and supervisors, increment calendarSequence
+      RH-->>UI: 200 status DRAFT
+    else No rows updated
+      opt expectedSequence supplied
+        RH->>DB: Read current calendarSequence
+      end
+      alt Current revision differs from expectedSequence
+        RH-->>UI: 409 Booking changed, refresh the screen
+      else No revision mismatch detected
+        RH-->>UI: 409 No cancellable booking
+      end
+    end
   else Abort (excluded from rescheduling) / resume
     A->>UI: 「中止」 (Abort) or 「調整中に戻す」 (Back to scheduling) → confirm
     UI->>RH: POST /api/recordings/[id]/status (status CANCELLED or DRAFT)
@@ -807,6 +825,8 @@ sequenceDiagram
 </description>
 </details>
 
+An identical retransmission returns the existing Attempt ID without changing the Recording, even for a previously failed attempt. Only a **new** result with `status: "retry"` records an unsuccessful attempt and returns the Recording to `DRAFT`.
+
 <details>
 <summary>Sequence diagram: recording server integration (/api/recorder/sessions)</summary>
 <description>
@@ -845,27 +865,41 @@ sequenceDiagram
   end
   RH->>DB: BEGIN (Serializable)
   RH->>RC: recordResult(tx, data, source)
-  alt Same recordingId already registered with identical content
-    RC-->>R: 200 existing Attempt id (retries are idempotent)
+  RC->>DB: Look up Attempt by localRecordingId (request recordingId)
+  alt Identical retransmission
+    RC-->>RH: Return existing Attempt without writing
+    RH-->>R: 200 existing Attempt id
   else Same recordingId with different content
-    RC-->>R: 409
-  else Topic not registered, or booking changed (start time or version mismatch)
-    RC-->>R: 409 Check manually
-  else Before the booking ends
-    RC-->>R: 425 Resend after it ends
-  end
-  RC->>DB: Create Attempt. If retry, back to DRAFT
-  RH->>DB: COMMIT
-  alt Unique constraint violation (P2002)
     RH-->>R: 409
+  else New recordingId
+    RC->>DB: Read Recording, topic and participants
+    alt Missing topic, unconfirmed booking or start time / version mismatch
+      RH-->>R: 409 Check manually
+    else Before the booking ends
+      RH-->>R: 425 Resend after it ends
+    else Valid new result
+      RC->>DB: Create Attempt
+      alt Unique constraint violation (P2002)
+        RH-->>R: 409
+      else Attempt created
+        alt status = retry
+          RC->>DB: Set DRAFT, clear confirmed times and supervisors, increment calendarSequence
+        else status = completed
+          RC->>DB: Update timestamp and keep CONFIRMED
+        end
+        RH->>DB: COMMIT
+        RH-->>R: 200 new Attempt id
+      end
+    end
   end
-  RH-->>R: 200 id
 ```
 
 </description>
 </details>
 
 ### 5.9 Calendar and Notifications
+
+Reminder delivery precedes log creation. Overlapping runs or a failure to log a sent message can cause duplicate reminders ([#25](https://github.com/human-ai-lab/multitalker-recorder/issues/25)).
 
 <details>
 <summary>Sequence diagram: admin calendar (GET /api/admin/calendar)</summary>
