@@ -9,7 +9,6 @@ interface Row {
   team?: string;
   state: string;
   at: string;
-  proposal: string | null;
   supervisors: string;
   resultStart?: string | null;
   titleText: string;
@@ -63,9 +62,7 @@ export function PlanPanel({
   const visible = rows.filter(
     (r) =>
       filter === "すべて" ||
-      (filter === "承認待ち"
-        ? r.proposal
-        : filter === "結果未入力"
+      (filter === "結果未入力"
           ? r.resultStart
           : r.state === filter),
   );
@@ -125,7 +122,6 @@ export function PlanPanel({
         >
           {[
             "すべて",
-            "承認待ち",
             "未確定",
             "確定",
             "結果未入力",
@@ -137,10 +133,10 @@ export function PlanPanel({
           ))}
         </select>
         <button className="text-indigo-700" onClick={() => router.refresh()}>
-          日程案を更新
+          一覧を更新
         </button>
-        <Link href="/recordings/new" className="ml-auto text-indigo-700">
-          ＋ セッション作成
+        <Link href="/admin/themes" className="ml-auto text-indigo-700">
+          テーマ管理
         </Link>
       </div>
       {message && (
@@ -152,7 +148,7 @@ export function PlanPanel({
         </p>
       )}
       {!project && (
-        <p>録音対象期間を保存すると、12時間以上先の候補を提案します。</p>
+        <p>録音対象期間を保存すると、空き時間とテーマが揃ったチームから12時間以上先の録音を自動確定します。</p>
       )}
       {!visible.length && <p>該当するセッションはありません。</p>}
       {visible.map((r) => (
@@ -168,68 +164,16 @@ export function PlanPanel({
               {r.team} · {r.title}
             </Link>
             <span>
-              {r.proposal ? "承認待ち" : r.state}　{r.at}
+              {r.state}　{r.at}
             </span>
             {r.supervisors && <span>立ち会い　{r.supervisors}</span>}
-            {r.proposal && (
-              <button
-                disabled={busy}
-                className={button + " ml-auto"}
-                onClick={() =>
-                  void save(
-                    { startAt: r.proposal, proposalOnly: true },
-                    "/api/recordings/" + r.id + "/booking",
-                  )
-                }
-              >
-                この日時で確定
-              </button>
-            )}
           </div>
           <details>
             <summary className="cursor-pointer text-slate-600">
               トピック · {r.titleText || "未登録"} ／ 録音結果{" "}
               {r.history.length}件
             </summary>
-            <form
-              className="mt-3 grid gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save({
-                  action: "topic",
-                  id: r.id,
-                  ...Object.fromEntries(new FormData(e.currentTarget)),
-                });
-              }}
-            >
-              <input
-                className={input}
-                aria-label="トピック名"
-                name="title"
-                placeholder="トピック名"
-                required
-                maxLength={200}
-                defaultValue={r.titleText}
-                readOnly={!!r.history.length}
-              />
-              <textarea
-                className={input}
-                name="description"
-                aria-label="説明"
-                placeholder="説明"
-                maxLength={4000}
-                defaultValue={r.description}
-                readOnly={!!r.history.length}
-              />
-              {!r.history.length && (
-                <button
-                  disabled={busy}
-                  className={button + " justify-self-start"}
-                >
-                  トピックを保存
-                </button>
-              )}
-            </form>
+            <p className="whitespace-pre-wrap">{r.description}</p>
             {r.history.map((text) => (
               <p key={text} className="mt-2 whitespace-pre-wrap">
                 {text}

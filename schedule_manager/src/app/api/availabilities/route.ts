@@ -1,3 +1,4 @@
+import { autoBook } from "@/lib/auto-book";
 import { RecordingStatus } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth-helpers";
@@ -127,6 +128,7 @@ export async function POST(request: NextRequest) {
     });
   });
 
+  await autoBook();
   return NextResponse.json(
     {
       availability: {

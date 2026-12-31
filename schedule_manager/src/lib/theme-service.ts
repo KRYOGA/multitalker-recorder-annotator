@@ -658,7 +658,8 @@ export async function importThemesCsv(
 
   const rowsByTeamId = new Map<string, ParsedCsvThemeRow[]>();
   for (const row of rows) {
-    const team = teamByName.get(row.team);
+    const team = teamByName.get(row.team) ??
+      (/^[A-G]$/.test(row.team) ? teamByName.get("Team " + row.team) : undefined);
     if (!team) {
       throw new ThemeError(
         `${row.lineNumber}行目: 存在しないチーム名です「${row.team}」。`,
@@ -764,4 +765,21 @@ export async function assignNextPendingTheme(
   await compactTeamPendingPositions(tx, input.teamId);
 
   return topic;
+}
+
+// A cancelled first booking releases its topic. A retake must keep its original topic.
+export async function releaseTheme(tx: Prisma.TransactionClient, id: string) {
+  const row = await tx.recording.findUnique({
+    where: { id }, include: { topic: true, attempts: {select:{id:true}} },
+  });
+  if (!row?.teamId || !row.topic || row.attempts.length) return;
+  const teamId=row.teamId;
+  const waiting=await tx.pendingTheme.findMany({where:{teamId},orderBy:{position:"asc"}});
+  const {title,description,pro,con}=row.topic;
+  await tx.topic.delete({where:{recordingId:id}});
+  await tx.pendingTheme.deleteMany({where:{teamId}});
+  await tx.pendingTheme.createMany({data:[
+    {teamId,position:1,title,description,pro,con,createdById:row.createdById},
+    ...waiting.map((item,i)=>({...item,position:i+2}))
+  ]});
 }

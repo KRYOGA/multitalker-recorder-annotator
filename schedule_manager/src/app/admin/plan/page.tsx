@@ -2,15 +2,7 @@ import { requireAdmin } from "@/lib/auth-helpers";
 import { AppShell } from "@/components/AppShell";
 import { PlanPanel } from "@/components/PlanPanel";
 import { prisma } from "@/lib/prisma";
-import {
-  coverage,
-  day,
-  LEAD,
-  loadContext,
-  options,
-  propose,
-  type Slot,
-} from "@/lib/plan";
+import { day, loadContext } from "@/lib/plan";
 import { utcToJstTimeStr } from "@/lib/jst";
 
 export const dynamic = "force-dynamic";
@@ -37,30 +29,6 @@ export default async function PlanPage() {
   const now = Date.now();
   const names = new Map(people.map((p) => [p.id, p.name ?? p.email]));
   const labels = (ids: string[]) => ids.map((id) => names.get(id)).join(" → ");
-  const groups = new Map<string, { jobs: string[]; slots: Slot[] }>();
-  for (const r of records) {
-    if (r.status !== "DRAFT" || !r.teamId) continue;
-    const ids = r.participants.map((p) => p.userId).sort();
-    const key = JSON.stringify([
-      r.teamId,
-      ids,
-      r.searchStartDate,
-      r.searchEndDate,
-      r.durationMinutes,
-    ]);
-    if (!groups.has(key)) {
-      const slots = options(ctx, r, now + LEAD).candidates.map((c) => ({
-        ids,
-        start: c.recordingStartMs,
-        end: c.recordingEndMs,
-        date: day(c.recordingStartMs),
-        supervisors: coverage(ctx, ids, c.recordingStartMs, c.recordingEndMs),
-      }));
-      groups.set(key, { jobs: [], slots });
-    }
-    groups.get(key)!.jobs.push(r.id);
-  }
-  const picks = propose([...groups.values()], ctx.fixed);
   const speakers = new Set(
     teams.flatMap((t) => t.members.map((m) => m.userId)),
   );
@@ -89,8 +57,7 @@ export default async function PlanPage() {
   }
   const rows = records
     .map((r) => {
-      const pick = picks.find((p) => p.id === r.id);
-      const at = pick?.start ?? r.confirmedStartAt?.getTime();
+      const at = r.confirmedStartAt?.getTime();
       return {
         id: r.id,
         title: r.title,
@@ -106,8 +73,7 @@ export default async function PlanPage() {
                 : "未確定",
         at: at ? time(at) : "",
         sort: at ?? Number.MAX_SAFE_INTEGER,
-        proposal: pick ? new Date(pick.start).toISOString() : null,
-        supervisors: labels(pick?.supervisors ?? r.supervisorIds),
+        supervisors: labels(r.supervisorIds),
         resultStart:
           r.confirmedEndAt &&
           +r.confirmedEndAt <= now &&

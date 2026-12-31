@@ -231,6 +231,7 @@ export const themeActionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("update"),
+    expectedTitles: z.array(themeTitleSchema).max(12).optional(),
     teamId: z.string().min(1, "チームを指定してください。"),
     position: z.number().int().positive("順番は1以上の整数で指定してください。"),
     title: themeTitleSchema,
@@ -240,11 +241,13 @@ export const themeActionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("delete"),
+    expectedTitles: z.array(themeTitleSchema).max(12).optional(),
     teamId: z.string().min(1, "チームを指定してください。"),
     position: z.number().int().positive("順番は1以上の整数で指定してください。"),
   }),
   z.object({
     action: z.literal("reorder"),
+    expectedTitles: z.array(themeTitleSchema).max(12).optional(),
     teamId: z.string().min(1, "チームを指定してください。"),
     positions: z
       .array(z.number().int().positive("順番は1以上の整数で指定してください。"))

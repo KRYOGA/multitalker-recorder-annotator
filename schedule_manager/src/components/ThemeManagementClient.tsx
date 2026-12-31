@@ -200,7 +200,7 @@ export function ThemeManagementClient() {
       const res = await fetch("/api/admin/themes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, expectedTitles: pendingItems.map(item => item.title) }),
       });
       const payload = await res.json().catch(() => null);
       if (!res.ok) {
@@ -1041,7 +1041,7 @@ export function ThemeManagementClient() {
                 CSV一括取り込み
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                ヘッダー <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">team,order,title,pro,con</code>（後方互換: <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">team,order,title,description</code>）のUTF-8形式CSVを読み込みます。タイトルが空の行は無視され、重複テーマや1チーム12件超過がある場合は全体がエラーとして拒否されます。
+                ヘッダー <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">team,order,title,pro,con</code>（後方互換: <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-700">team,order,title,description</code>）のUTF-8形式CSVを読み込みます。team に A〜G を指定すると Team A〜Team G に対応します。同名チームがある場合は完全一致を優先します。タイトルが空の行は無視され、重複テーマや1チーム12件超過がある場合は全体がエラーとして拒否されます。
               </p>
             </div>
           </div>

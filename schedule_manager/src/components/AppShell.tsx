@@ -5,7 +5,6 @@ import {
   Undo2,
   LayoutDashboard,
   LogOut,
-  PlusCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { AdminLinks, type AdminPath } from "./AdminNav";
@@ -75,19 +74,6 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
                 );
               })}
 
-              {isAdmin && (
-                <Link
-                  href="/recordings/new"
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
-                    activePath === "/recordings"
-                      ? "bg-indigo-50 text-indigo-700"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                  }`}
-                >
-                  <PlusCircle className="h-4 w-4" />
-                  新規作成
-                </Link>
-              )}
             </nav>
           </div>
 
@@ -165,7 +151,7 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
 
       {/* Mobile bottom navigation */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden">
-        <div className={`grid ${isAdmin ? "grid-cols-4" : "grid-cols-2"}`}>
+        <div className={`grid ${isAdmin ? "grid-cols-3" : "grid-cols-2"}`}>
           <Link
             href="/"
             className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${
@@ -185,18 +171,9 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
             <span>空き時間</span>
           </Link>
           {isAdmin && (
-            <>
-              <Link
-                href="/recordings/new"
-                className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${activePath === "/recordings" ? "text-indigo-600" : "text-slate-500"}`}
-              >
-                <PlusCircle className="h-5 w-5" />
-                <span>新規作成</span>
-              </Link>
               <MobileAdminMenu active={activePath.startsWith("/admin")}>
                 <AdminLinks activePath={activePath} />
               </MobileAdminMenu>
-            </>
           )}
         </div>
       </nav>

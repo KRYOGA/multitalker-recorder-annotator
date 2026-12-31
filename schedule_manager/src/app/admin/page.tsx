@@ -1,5 +1,3 @@
-import { PlusCircle } from "lucide-react";
-import Link from "next/link";
 import { isEnvAdminEmail } from "@/auth";
 import { AdminUsersTable } from "@/components/AdminUsersTable";
 import { AppShell } from "@/components/AppShell";
@@ -48,17 +46,10 @@ export default async function AdminPage() {
               管理メニュー・権限管理
             </h1>
             <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              登録済みユーザーのロール管理（管理者への昇格）やRecordingの作成を行えます。
+              登録済みユーザーのロール管理（管理者への昇格）を行えます。
             </p>
           </div>
 
-          <Link
-            href="/recordings/new"
-            className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 sm:text-sm"
-          >
-            <PlusCircle className="h-4 w-4" />
-            新規Recording作成
-          </Link>
         </div>
 
         <AdminUsersTable initialUsers={rows} currentUserId={user.id} />

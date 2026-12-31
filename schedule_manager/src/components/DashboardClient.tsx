@@ -104,7 +104,7 @@ export function DashboardClient({
     <div className="space-y-4">
       <div className="flex flex-wrap justify-between gap-2 rounded-xl bg-indigo-50 p-4 text-sm font-bold text-indigo-900">
         <span>録音完了　{recordings.filter(r=>r.completed).length} / 84 セッション</span>
-        {isAdmin && <Link href="/admin/plan">録音計画・承認・結果登録 →</Link>}
+        {isAdmin && <Link href="/admin/plan">録音計画・結果登録 →</Link>}
       </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1">
@@ -159,7 +159,7 @@ export function DashboardClient({
             該当するRecordingがありません
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            フィルターを変更するか、管理者が新しいRecordingを作成するのをお待ちください。
+            フィルターを変更するか、録音日時の自動確定をお待ちください。
           </p>
         </div>
       ) : (

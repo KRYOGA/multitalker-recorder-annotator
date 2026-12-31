@@ -1,3 +1,4 @@
+import { autoBook } from "@/lib/auto-book";
 import { RecordingStatus } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth-helpers";
@@ -114,6 +115,7 @@ export async function PATCH(
     });
   });
 
+  await autoBook();
   const afterAvailabilities = await prisma.availability.findMany({
     where: { userId },
     select: { startAt: true, endAt: true },
@@ -166,6 +168,7 @@ export async function DELETE(
 
   await prisma.availability.delete({ where: { id } });
 
+  await autoBook();
   const afterAvailabilities = await prisma.availability.findMany({
     where: { userId },
     select: { startAt: true, endAt: true },

@@ -1,5 +1,3 @@
-import { PlusCircle } from "lucide-react";
-import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { BookingManagementClient } from "@/components/BookingManagementClient";
 import { requireAdmin } from "@/lib/auth-helpers";
@@ -31,13 +29,6 @@ export default async function BookingManagementPage() {
             </p>
           </div>
 
-          <Link
-            href="/recordings/new"
-            className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 sm:text-sm"
-          >
-            <PlusCircle className="h-4 w-4" />
-            新規作成
-          </Link>
         </div>
 
         <BookingManagementClient recordings={recordings} teams={teams} />

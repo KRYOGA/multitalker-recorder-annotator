@@ -1,3 +1,4 @@
+import { autoBook } from "@/lib/auto-book";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth-helpers";
@@ -39,6 +40,18 @@ export async function POST(request: Request) {
   try {
     const result = await prisma.$transaction(
       async (tx) => {
+        if ("expectedTitles" in data && data.expectedTitles) {
+          const waiting = await tx.pendingTheme.findMany({
+            where: { teamId: data.teamId },
+            orderBy: { position: "asc" },
+            select: { title: true },
+          });
+          const expected = data.expectedTitles;
+          if (waiting.length !== expected.length ||
+              waiting.some((row, index) => row.title !== expected[index])) {
+            throw new ThemeError("テーマの順番が変わりました。再読み込みしてください。", 409);
+          }
+        }
         switch (data.action) {
           case "create":
             return createPendingTheme(tx, {
@@ -77,9 +90,10 @@ export async function POST(request: Request) {
             });
         }
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      { timeout: 30000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
 
+    await autoBook();
     const overview = await getThemesOverview(prisma);
     return NextResponse.json({ ok: true, result, ...overview });
   } catch (error) {
