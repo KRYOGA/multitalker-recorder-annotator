@@ -113,6 +113,18 @@ export function addJstDays(dateStr: string, days: number): string {
   return utcToJstDateStr(new Date(start.getTime() + days * DAY_MS));
 }
 
+export function jstMonthStart(dateStr: string, offset = 0): string {
+  const { year, month } = parseDateStr(dateStr);
+  const first = new Date(Date.UTC(year, month - 1 + offset, 1));
+  return first.toISOString().slice(0, 10);
+}
+
+export function getJstMonthDates(dateStr: string): string[] {
+  const first = jstMonthStart(dateStr);
+  const last = addJstDays(jstMonthStart(dateStr, 1), -1);
+  return Array.from({ length: Number(last.slice(-2)) }, (_, i) => addJstDays(first, i));
+}
+
 /**
  * Returns the 7 JST `YYYY-MM-DD` dates (Monday through Sunday) for the week containing `anchorDateStr`.
  */

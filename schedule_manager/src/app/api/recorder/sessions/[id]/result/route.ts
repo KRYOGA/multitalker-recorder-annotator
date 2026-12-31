@@ -1,3 +1,4 @@
+import { autoBook } from "@/lib/auto-book";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -12,12 +13,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params;
   const data = parsed.data;
   try {
-    return await prisma.$transaction(tx => recordResult(tx, {
+    const response = await prisma.$transaction(tx => recordResult(tx, {
       id, start: data.startTime, success: data.status === "completed", memo: "",
     }, {
       localRecordingId: data.recordingId, durationSeconds: data.durationSeconds,
       bookingVersion: data.version,
     }), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    if (response.ok && data.status === "retry") await autoBook();
+    return response;
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")
       return conflict("結果は登録済みです。");

@@ -149,7 +149,9 @@ export async function checkFixedTeam(
   const others = teams.filter((t) => t.id !== teamId);
   if (others.length >= 7)
     throw new TeamConstraintError("登録できるチームは7組までです。");
-  const sets = others.map((t) => t.members.map((m) => m.userId));
+  // Empty teams reserve their place while the admin enters the roster.
+  const sets = others.filter((t) => t.members.length > 0)
+    .map((t) => t.members.map((m) => m.userId));
   if (new Set([...sets.flat(), ...ids]).size > 7)
     throw new TeamConstraintError("プロジェクトの話者は7名までです。");
   if (

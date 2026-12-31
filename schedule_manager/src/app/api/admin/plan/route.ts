@@ -1,3 +1,4 @@
+import { autoBook } from "@/lib/auto-book";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireApiAdmin } from "@/lib/auth-helpers";
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
     );
   const data = parsed.data;
   try {
-    return await prisma.$transaction(
+    const response = await prisma.$transaction(
       async (tx) => {
         if (data.action === "project") {
           const project = {
@@ -63,6 +64,8 @@ export async function POST(request: Request) {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+    if(response.ok && data.action !== "topic") await autoBook();
+    return response;
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&

@@ -1,3 +1,4 @@
+import { autoBook } from "@/lib/auto-book";
 import { RecordingStatus } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth-helpers";
@@ -47,5 +48,6 @@ export async function POST(
       { error: "完了済みの録音は変更できません。" },
       { status: 409 },
     );
+  if(nextStatus==="DRAFT") await autoBook();
   return NextResponse.json({ id, status: nextStatus });
 }

@@ -1,11 +1,15 @@
 import { UserRole } from "@prisma/client";
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 
+export const PARTICIPANT_VIEW_COOKIE = "__Host-participant-view";
+
 export interface SessionUser {
   id: string;
   role: UserRole;
+  previewMode?: "admin" | "participant";
   name?: string | null;
   email?: string | null;
   image?: string | null;
@@ -16,9 +20,16 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!session?.user?.id) {
     return null;
   }
+  const role = session.user.role ?? UserRole.PARTICIPANT;
+  let previewMode: SessionUser["previewMode"];
+  if (process.env.VERCEL_ENV === "preview" && role === UserRole.ADMIN) {
+    const view = (await cookies()).get(PARTICIPANT_VIEW_COOKIE);
+    previewMode = view?.value === session.user.id ? "participant" : "admin";
+  }
   return {
     id: session.user.id,
-    role: session.user.role ?? UserRole.PARTICIPANT,
+    role: previewMode === "participant" ? UserRole.PARTICIPANT : role,
+    previewMode,
     name: session.user.name,
     email: session.user.email,
     image: session.user.image,

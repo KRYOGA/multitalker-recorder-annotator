@@ -21,6 +21,7 @@ enum RecordingStatus {
 }
 
 model User {
+  pendingThemes PendingTheme[]
   id            String    @id @default(cuid())
   name          String?
   email         String    @unique
@@ -122,7 +123,22 @@ model Recording {
   @@index([teamId])
 }
 
+model PendingTheme {
+  teamId      String
+  position    Int
+  title       String @unique
+  description String
+  pro         String @default("")
+  con         String @default("")
+  createdById String
+  team        Team @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  creator     User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@id([teamId, position])
+}
+
 model Team {
+  pendingThemes PendingTheme[]
   id          String   @id @default(cuid())
   name        String   @unique
   color       String   @default("indigo")
@@ -201,6 +217,8 @@ model Topic {
   recordingId String    @id
   title       String    @unique
   description String
+  pro         String    @default("")
+  con         String    @default("")
   recording   Recording @relation(fields: [recordingId], references: [id], onDelete: Cascade)
 }
 

@@ -217,3 +217,65 @@ export const sameSitePathSchema = z.string().refine((path) => {
     return false;
   }
 }, "同じサイト内のパスを指定してください。");
+
+const themeTitleSchema = z
+  .string()
+  .trim()
+  .min(1, "テーマ名は必須です。")
+  .max(200, "テーマ名は200文字以内で入力してください。");
+
+const themeDescriptionSchema = z
+  .string()
+  .trim()
+  .max(4000, "説明は4000文字以内で入力してください。")
+  .optional()
+  .default("");
+
+const themeOpinionSchema = z
+  .string()
+  .trim()
+  .max(2000, "賛成・反対の意見は2000文字以内で入力してください。")
+  .optional()
+  .default("");
+
+export const themeActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("create"),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    title: themeTitleSchema,
+    description: themeDescriptionSchema,
+    pro: themeOpinionSchema,
+    con: themeOpinionSchema,
+  }),
+  z.object({
+    action: z.literal("update"),
+    expectedTitles: z.array(themeTitleSchema).max(12).optional(),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    position: z.number().int().positive("順番は1以上の整数で指定してください。"),
+    title: themeTitleSchema,
+    description: themeDescriptionSchema,
+    pro: themeOpinionSchema,
+    con: themeOpinionSchema,
+  }),
+  z.object({
+    action: z.literal("delete"),
+    expectedTitles: z.array(themeTitleSchema).max(12).optional(),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    position: z.number().int().positive("順番は1以上の整数で指定してください。"),
+  }),
+  z.object({
+    action: z.literal("reorder"),
+    expectedTitles: z.array(themeTitleSchema).max(12).optional(),
+    teamId: z.string().min(1, "チームを指定してください。"),
+    positions: z
+      .array(z.number().int().positive("順番は1以上の整数で指定してください。"))
+      .min(1, "並び順を指定してください。"),
+  }),
+  z.object({
+    action: z.literal("import_csv"),
+    csv: z
+      .string()
+      .min(1, "CSVデータを指定してください。")
+      .max(500_000, "CSVデータが大きすぎます。"),
+  }),
+]);

@@ -1,27 +1,23 @@
 import { UserRole } from "@prisma/client";
 import {
-  CalendarCheck,
   CalendarDays,
-  CalendarRange,
+  Eye,
+  Undo2,
   LayoutDashboard,
   LogOut,
-  PlusCircle,
-  ShieldCheck,
-  UsersRound,
 } from "lucide-react";
 import Link from "next/link";
+import { AdminLinks, type AdminPath } from "./AdminNav";
+import { MobileAdminMenu } from "./MobileAdminMenu";
 import { signOut } from "@/auth";
-import { SessionUser } from "@/lib/auth-helpers";
+import type { SessionUser } from "@/lib/auth-helpers";
+import { clearParticipantView, switchPreviewMode } from "@/app/preview-actions";
 
 export type AppActivePath =
   | "/"
   | "/availability"
   | "/recordings"
-  | "/admin"
-  | "/admin/teams"
-  | "/admin/bookings"
-  | "/admin/calendar"
-  | "/admin/notifications";
+  | AdminPath;
 
 interface AppShellProps {
   user: SessionUser;
@@ -32,6 +28,7 @@ interface AppShellProps {
 export function AppShell({ user, activePath, children }: AppShellProps) {
   const isAdmin = user.role === UserRole.ADMIN;
 
+  const previewing = user.previewMode === "participant";
   const navItems = [
     { href: "/", label: "Dashboard", key: "/" as const, icon: LayoutDashboard },
     {
@@ -42,18 +39,11 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
     },
   ];
 
-  const isAdminSection =
-    activePath === "/admin" ||
-    activePath === "/admin/teams" ||
-    activePath === "/admin/bookings" ||
-    activePath === "/admin/calendar" ||
-    activePath === "/admin/notifications";
-
   return (
-    <div className="min-h-screen pb-20 sm:pb-8">
+    <div className="min-h-screen pb-20 md:pb-8">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
-          <div className="flex items-center gap-5">
+          <div className="flex items-center gap-2 lg:gap-5">
             <Link
               href="/"
               className="flex items-center gap-2 text-sm font-bold tracking-tight text-slate-900 sm:text-base"
@@ -61,10 +51,10 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
                 RM
               </span>
-              <span className="hidden sm:inline">Recording Manager</span>
+              <span className="hidden xl:inline">Recording Manager</span>
             </Link>
 
-            <nav className="hidden items-center gap-1 md:flex">
+            <nav className="hidden items-center gap-1 whitespace-nowrap md:flex md:max-lg:[&_svg]:hidden">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = activePath === item.key;
@@ -84,69 +74,27 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
                 );
               })}
 
-              {isAdmin && (
-                <>
-                  <Link
-                    href="/recordings/new"
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
-                      activePath === "/recordings"
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                    }`}
-                  >
-                    <PlusCircle className="h-4 w-4" />
-                    新規作成
-                  </Link>
-                  <Link
-                    href="/admin/teams"
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
-                      activePath === "/admin/teams"
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                    }`}
-                  >
-                    <UsersRound className="h-4 w-4" />
-                    チーム
-                  </Link>
-                  <Link
-                    href="/admin/bookings"
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
-                      activePath === "/admin/bookings"
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                    }`}
-                  >
-                    <CalendarCheck className="h-4 w-4" />
-                    予約管理
-                  </Link>
-                  <Link
-                    href="/admin/calendar"
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
-                      activePath === "/admin/calendar"
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                    }`}
-                  >
-                    <CalendarRange className="h-4 w-4" />
-                    全体カレンダー
-                  </Link>
-                  <Link
-                    href="/admin"
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
-                      activePath === "/admin"
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                    }`}
-                  >
-                    <ShieldCheck className="h-4 w-4" />
-                    権限管理
-                  </Link>
-                </>
-              )}
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 lg:gap-2.5">
+            {user.previewMode && (
+              <form action={switchPreviewMode}>
+                <button
+                  type="submit"
+                  name="mode"
+                  value={previewing ? "admin" : "participant"}
+                  className={`inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition focus-visible:outline-indigo-600 ${
+                    previewing
+                      ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                      : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                  }`}
+                >
+                  {previewing ? <Undo2 size={15} aria-hidden /> : <Eye size={15} aria-hidden />}
+                  {previewing ? "管理者に戻る" : "参加者表示へ"}
+                </button>
+              </form>
+            )}
             <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1.5 pr-2.5">
               {user.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -160,7 +108,7 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
                   {(user.name ?? user.email ?? "U").slice(0, 1).toUpperCase()}
                 </span>
               )}
-              <span className="max-w-[110px] truncate text-xs font-medium text-slate-700 sm:max-w-[160px]">
+              <span className={`max-w-[84px] truncate text-xs font-medium text-slate-700 sm:max-w-[110px] lg:max-w-[160px] ${user.previewMode ? "hidden sm:inline md:hidden lg:inline" : ""}`}>
                 {user.name ?? user.email}
               </span>
               <span
@@ -181,6 +129,7 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
             <form
               action={async () => {
                 "use server";
+                await clearParticipantView();
                 await signOut({ redirectTo: "/login" });
               }}
             >
@@ -190,18 +139,23 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">ログアウト</span>
+                <span className="hidden xl:inline">ログアウト</span>
               </button>
             </form>
           </div>
         </div>
+        {isAdmin && (
+          <nav aria-label="管理" className="mx-auto hidden max-w-6xl grid-cols-7 gap-1 border-t border-slate-100 px-4 py-1 md:grid">
+            <AdminLinks activePath={activePath} />
+          </nav>
+        )}
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-5 sm:py-7">{children}</main>
 
       {/* Mobile bottom navigation */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden">
-        <div className={`grid ${isAdmin ? "grid-cols-4" : "grid-cols-2"}`}>
+        <div className={`grid ${isAdmin ? "grid-cols-3" : "grid-cols-2"}`}>
           <Link
             href="/"
             className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${
@@ -221,30 +175,9 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
             <span>空き時間</span>
           </Link>
           {isAdmin && (
-            <>
-              <Link
-                href="/admin/bookings"
-                className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${
-                  activePath === "/admin/bookings"
-                    ? "text-indigo-600"
-                    : "text-slate-500"
-                }`}
-              >
-                <CalendarCheck className="h-5 w-5" />
-                <span>予約管理</span>
-              </Link>
-              <Link
-                href="/admin/calendar"
-                className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${
-                  activePath === "/admin/calendar" || (isAdminSection && activePath === "/admin")
-                    ? "text-indigo-600"
-                    : "text-slate-500"
-                }`}
-              >
-                <CalendarRange className="h-5 w-5" />
-                <span>全体/管理</span>
-              </Link>
-            </>
+              <MobileAdminMenu active={activePath.startsWith("/admin")}>
+                <AdminLinks activePath={activePath} />
+              </MobileAdminMenu>
           )}
         </div>
       </nav>

@@ -1,3 +1,4 @@
+import { autoBook } from "@/lib/auto-book";
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth-helpers";
@@ -82,6 +83,7 @@ export async function PATCH(
       }
     });
 
+    await autoBook();
     return NextResponse.json({ id });
   } catch (err) {
     if (err instanceof TeamConstraintError)
@@ -125,11 +127,11 @@ export async function DELETE(
   }
 
   const deleted = await prisma.team.deleteMany({
-    where: { id, recordings: { none: {} } },
+    where: { id, recordings: { none: {} }, pendingThemes: {none:{}} },
   });
   if (!deleted.count)
     return NextResponse.json(
-      { error: "録音が登録されたチームは削除できません。" },
+      { error: "テーマまたは録音が登録されたチームは削除できません。" },
       { status: 409 },
     );
   return NextResponse.json({ ok: true });

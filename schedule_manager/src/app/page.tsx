@@ -1,5 +1,5 @@
 import { RecordingStatus, UserRole } from "@prisma/client";
-import { CalendarDays, PlusCircle } from "lucide-react";
+import { CalendarDays } from "lucide-react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { DashboardClient } from "@/components/DashboardClient";
@@ -52,15 +52,6 @@ export default async function DashboardPage() {
               <CalendarDays className="h-4 w-4 text-indigo-600" />
               参加可能日時を登録
             </Link>
-            {isAdmin && (
-              <Link
-                href="/recordings/new"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-indigo-700 sm:text-sm"
-              >
-                <PlusCircle className="h-4 w-4" />
-                新規Recording作成
-              </Link>
-            )}
           </div>
         </div>
 

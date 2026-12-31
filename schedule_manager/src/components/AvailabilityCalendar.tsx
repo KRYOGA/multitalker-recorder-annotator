@@ -18,6 +18,8 @@ import {
   addJstDays,
   formatJstDateLabel,
   getJstWeekDates,
+  getJstMonthDates,
+  jstMonthStart,
   jstDateEndExclusiveToUtc,
   jstDateStartToUtc,
   jstDateTimeToUtc,
@@ -55,7 +57,7 @@ interface AvailabilityCalendarProps {
   initialConfirmedRecordings: ConfirmedRecordingItem[];
 }
 
-type ViewDays = 7 | 3 | 1;
+type ViewDays = "month" | 7 | 3 | 1;
 type TouchMode = "scroll" | "drag";
 
 interface DragSelection {
@@ -114,7 +116,7 @@ export function AvailabilityCalendar({
   initialConfirmedRecordings,
 }: AvailabilityCalendarProps) {
   const [anchorDate, setAnchorDate] = useState(initialToday);
-  const [viewDays, setViewDays] = useState<ViewDays>(7);
+  const [viewDays, setViewDays] = useState<ViewDays>("month");
   const [touchMode, setTouchMode] = useState<TouchMode>("scroll");
 
   const [availabilities, setAvailabilities] = useState<AvailabilityItem[]>(
@@ -135,14 +137,9 @@ export function AvailabilityCalendar({
 
   const columnRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  // Default to 3-day view on mobile screens for comfortable thumb dragging
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
-      setViewDays(3);
-    }
-  }, []);
-
+  const monthly = viewDays === "month";
   const visibleDates = useMemo(() => {
+    if (viewDays === "month") return getJstMonthDates(anchorDate);
     if (viewDays === 7) {
       return getJstWeekDates(anchorDate);
     }
@@ -156,7 +153,9 @@ export function AvailabilityCalendar({
   const totalRows = endSlot - startSlot;
   const gridHeightPx = totalRows * ROW_HEIGHT_PX;
 
+  const latestRequest = useRef(0);
   const fetchRange = useCallback(async (fromStr: string, toStr: string) => {
+    const request = ++latestRequest.current;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -168,12 +167,14 @@ export function AvailabilityCalendar({
         throw new Error(data.error ?? "データの取得に失敗しました。");
       }
       const data = await res.json();
+      if (request !== latestRequest.current) return;
       setAvailabilities(data.availabilities ?? []);
       setConfirmedRecordings(data.confirmedRecordings ?? []);
     } catch (err) {
+      if (request !== latestRequest.current) return;
       setErrorMsg(err instanceof Error ? err.message : "通信エラーが発生しました。");
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   }, []);
 
@@ -193,8 +194,13 @@ export function AvailabilityCalendar({
   }, [refreshVisible]);
 
   const shiftDates = (direction: -1 | 1) => {
-    const step = viewDays === 7 ? 7 : viewDays;
-    setAnchorDate((prev) => addJstDays(prev, direction * step));
+    setAnchorDate((prev) => viewDays === "month"
+      ? jstMonthStart(prev, direction)
+      : addJstDays(prev, direction * viewDays));
+  };
+
+  const openCreateModal = (dateStr: string) => {
+    setModal({ mode: "create", dateStr, startTime: "10:00", endTime: "12:00" });
   };
 
   const clientYToSlot = (dateStr: string, clientY: number): number => {
@@ -378,7 +384,7 @@ export function AvailabilityCalendar({
             <button
               type="button"
               onClick={() => shiftDates(-1)}
-              aria-label="前の期間"
+              aria-label={monthly ? "前月" : "前の期間"}
               className="rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -393,24 +399,27 @@ export function AvailabilityCalendar({
             <button
               type="button"
               onClick={() => shiftDates(1)}
-              aria-label="次の期間"
+              aria-label={monthly ? "翌月" : "次の期間"}
               className="rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
             <span className="ml-1 text-xs font-semibold text-slate-700 sm:text-sm">
-              {formatJstDateLabel(visibleDates[0])}
-              {visibleDates.length > 1 &&
-                ` 〜 ${formatJstDateLabel(visibleDates[visibleDates.length - 1])}`}
+              {monthly
+                ? `${anchorDate.slice(0, 4)}年${Number(anchorDate.slice(5, 7))}月`
+                : visibleDates.length === 1
+                  ? formatJstDateLabel(anchorDate)
+                  : `${formatJstDateLabel(visibleDates[0])} 〜 ${formatJstDateLabel(visibleDates[visibleDates.length - 1])}`}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-              {([7, 3, 1] as ViewDays[]).map((d) => (
+              {(["month", 7, 3, 1] as const).map((d) => (
                 <button
                   key={d}
                   type="button"
+                  aria-pressed={viewDays === d}
                   onClick={() => setViewDays(d)}
                   className={`rounded-md px-2.5 py-1 font-semibold transition ${
                     viewDays === d
@@ -418,21 +427,14 @@ export function AvailabilityCalendar({
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  {d === 7 ? "週" : `${d}日`}
+                  {d === "month" ? "月" : d === 7 ? "週" : `${d}日`}
                 </button>
               ))}
             </div>
 
             <button
               type="button"
-              onClick={() =>
-                setModal({
-                  mode: "create",
-                  dateStr: visibleDates[0],
-                  startTime: "10:00",
-                  endTime: "12:00",
-                })
-              }
+              onClick={() => openCreateModal(monthly ? anchorDate : visibleDates[0])}
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -443,6 +445,12 @@ export function AvailabilityCalendar({
 
         {/* Mobile touch-mode switch + Legend */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+          {monthly ? (
+            <p className="text-xs text-slate-500" role="status">
+              {loading ? "読込中…" : saving ? "保存中…" : "日付を押して時間帯を追加、参加可能枠を押して編集できます。"}
+            </p>
+          ) : (
+          <>
           <div className="flex items-center gap-2 md:hidden">
             <span className="text-[11px] font-medium text-slate-500">
               スマホ操作:
@@ -479,6 +487,8 @@ export function AvailabilityCalendar({
             カレンダー上をドラッグして10分刻み・20分以上で参加可能日時を登録できます（既存枠をクリックで編集・削除）。
           </p>
 
+          </>
+          )}
           <div className="flex items-center gap-3 text-[11px] text-slate-600">
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-xs bg-indigo-500" />
@@ -543,7 +553,16 @@ export function AvailabilityCalendar({
         </div>
       )}
 
-      {/* Calendar Grid */}
+      {monthly ? (
+        <MonthGrid
+          dates={visibleDates}
+          today={initialToday}
+          slots={availabilities}
+          recordings={confirmedRecordings}
+          onAdd={openCreateModal}
+          onEdit={openEditModal}
+        />
+      ) : (
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
         {/* Header Row */}
         <div className="flex border-b border-slate-200 bg-slate-50/80">
@@ -773,6 +792,8 @@ export function AvailabilityCalendar({
         </div>
       </div>
 
+      )}
+
       {/* Visible Period List */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4">
         <div className="mb-3 flex items-center justify-between">
@@ -783,7 +804,7 @@ export function AvailabilityCalendar({
         </div>
         {availabilities.length === 0 ? (
           <p className="text-xs text-slate-500">
-            この期間に登録された参加可能日時はまだありません。カレンダー上をドラッグするか「時間帯を追加」から登録してください。
+            この期間に登録された参加可能日時はまだありません。{monthly ? "日付を押すか" : "カレンダー上をドラッグするか"}「時間帯を追加」から登録してください。
           </p>
         ) : (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -964,6 +985,80 @@ export function AvailabilityCalendar({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function MonthGrid({ dates, today, slots, recordings, onAdd, onEdit }: {
+  dates: string[];
+  today: string;
+  slots: AvailabilityItem[];
+  recordings: ConfirmedRecordingItem[];
+  onAdd: (day: string) => void;
+  onEdit: (slot: AvailabilityItem) => void;
+}) {
+  const offset = getJstWeekDates(dates[0]).indexOf(dates[0]);
+  const entries = [
+    ...slots.map(slot => ({ slot, start: slot.startAt, end: slot.endAt })),
+    ...recordings.map(recording => ({
+      recording, start: recording.confirmedStartAt, end: recording.confirmedEndAt,
+    })),
+  ].sort((a, b) => a.start.localeCompare(b.start));
+  const byDay = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const day = utcToJstDateStr(new Date(entry.start));
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day)!.push(entry);
+  }
+
+  return (
+    <div className="grid grid-cols-7 gap-px overflow-hidden rounded-2xl border border-slate-200 bg-slate-200 text-center">
+      {["月", "火", "水", "木", "金", "土", "日"].map((day, i) => (
+        <div key={day} className={`bg-slate-50 py-2 text-xs font-semibold ${i === 6 ? "text-rose-600" : i === 5 ? "text-blue-600" : "text-slate-600"}`}>
+          {day}
+        </div>
+      ))}
+      {dates.map((day, i) => (
+        <div
+          key={day}
+          style={i === 0 ? { gridColumnStart: offset + 1 } : undefined}
+          className={`relative min-h-20 space-y-1 p-0.5 sm:min-h-28 sm:p-1.5 ${day === today ? "bg-indigo-50" : "bg-white"}`}
+        >
+          <button
+            type="button"
+            aria-label={`${formatJstDateLabel(day)}に時間帯を追加`}
+            aria-current={day === today ? "date" : undefined}
+            onClick={() => onAdd(day)}
+            className="absolute inset-0 flex justify-center pt-1 hover:bg-indigo-50/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-600"
+          >
+            <span className={`grid size-6 place-items-center rounded-full text-xs font-semibold ${day === today ? "bg-indigo-600 text-white" : "text-slate-700"}`}>
+              {Number(day.slice(-2))}
+            </span>
+          </button>
+          <div className="pointer-events-none relative space-y-1 pt-7">
+            {byDay.get(day)?.map(entry => {
+              const start = utcToJstTimeStr(new Date(entry.start));
+              const end = utcToJstTimeStr(new Date(entry.end));
+              const time = <>{start}<span className="hidden md:inline">–</span><br className="md:hidden" />{end}</>;
+              const style = "pointer-events-auto block w-full rounded py-1 text-[10px] font-semibold tabular-nums lg:text-xs";
+              return "slot" in entry ? (
+                <button key={entry.slot.id} type="button"
+                  aria-label={`${day} ${start}〜${end}の参加可能枠を編集`}
+                  onClick={() => onEdit(entry.slot)}
+                  className={`${style} bg-indigo-100 text-indigo-800 hover:bg-indigo-200`}>
+                  {time}
+                </button>
+              ) : (
+                <Link key={entry.recording.id} href={`/recordings/${entry.recording.id}`}
+                  aria-label={`${day} ${start}〜${end} 確定録音 ${entry.recording.title}`}
+                  className={`${style} bg-emerald-100 text-emerald-900 hover:bg-emerald-200`}>
+                  {time}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

@@ -1,4 +1,3 @@
-import { AdminSubNav } from "@/components/AdminSubNav";
 import { AppShell } from "@/components/AppShell";
 import { TeamManagementClient } from "@/components/TeamManagementClient";
 import { requireAdmin } from "@/lib/auth-helpers";
@@ -26,16 +25,13 @@ export default async function AdminTeamsPage() {
   return (
     <AppShell user={user} activePath="/admin/teams">
       <div className="space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
-              Team Management
-            </h1>
-            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              チームごとの参加メンバーを管理し、未ログインメンバーの事前登録も行えます。
-            </p>
-          </div>
-          <AdminSubNav active="teams" />
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+            Team Management
+          </h1>
+          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+            チームごとの参加メンバーを管理し、未ログインメンバーの事前登録も行えます。
+          </p>
         </div>
 
         <TeamManagementClient

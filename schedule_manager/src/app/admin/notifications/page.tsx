@@ -1,4 +1,3 @@
-import { AdminSubNav } from "@/components/AdminSubNav";
 import { AppShell } from "@/components/AppShell";
 import { NotificationsClient } from "@/components/NotificationsClient";
 import { requireAdmin } from "@/lib/auth-helpers";
@@ -21,16 +20,13 @@ export default async function AdminNotificationsPage() {
   return (
     <AppShell user={user} activePath="/admin/notifications">
       <div className="space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
-              Notifications &amp; Reminders
-            </h1>
-            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              メール通知の送信履歴、SMTP設定状況、24時間前・1時間前リマインダーの実行を確認できます。
-            </p>
-          </div>
-          <AdminSubNav active="notifications" />
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+            Notifications &amp; Reminders
+          </h1>
+          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+            メール通知の送信履歴、SMTP設定状況、24時間前・1時間前リマインダーの実行を確認できます。
+          </p>
         </div>
 
         <NotificationsClient

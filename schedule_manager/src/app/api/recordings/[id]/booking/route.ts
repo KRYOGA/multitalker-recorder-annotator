@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth-helpers";
 import { coverage, LEAD, loadContext, options } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
+import { assignNextPendingTheme, releaseTheme } from "@/lib/theme-service";
 import { cancelBookingSchema, confirmBookingSchema } from "@/lib/validation";
 
 type Params = { params: Promise<{ id: string }> };
@@ -86,6 +87,10 @@ export async function POST(request: NextRequest, context: Params) {
             calendarSequence: { increment: 1 },
           },
         });
+        await assignNextPendingTheme(tx, {
+          teamId: rec.team.id,
+          recordingId: id,
+        });
         return NextResponse.json(updated);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -116,21 +121,28 @@ export async function DELETE(request: NextRequest, context: Params) {
       { status: 400 },
     );
   const { expectedSequence } = parsed.data;
-  const result = await prisma.recording.updateMany({
-    where: {
-      id,
-      status: "CONFIRMED",
-      attempts: { none: { success: true } },
-      calendarSequence: expectedSequence,
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const change = await tx.recording.updateMany({
+        where: {
+          id,
+          status: "CONFIRMED",
+          attempts: { none: { success: true } },
+          calendarSequence: expectedSequence,
+        },
+        data: {
+          status: "DRAFT",
+          confirmedStartAt: null,
+          confirmedEndAt: null,
+          supervisorIds: [],
+          calendarSequence: { increment: 1 },
+        },
+      });
+      if (change.count) await releaseTheme(tx, id);
+      return change;
     },
-    data: {
-      status: "DRAFT",
-      confirmedStartAt: null,
-      confirmedEndAt: null,
-      supervisorIds: [],
-      calendarSequence: { increment: 1 },
-    },
-  });
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
   if (result.count) return NextResponse.json({ id, status: "DRAFT" });
   const current =
     expectedSequence === undefined
