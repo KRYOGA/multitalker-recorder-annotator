@@ -217,3 +217,8 @@ export const sameSitePathSchema = z.string().refine((path) => {
     return false;
   }
 }, "同じサイト内のパスを指定してください。");
+
+export const reviewChangeSchema = z.discriminatedUnion("action", [
+  z.object({action:z.literal("submit"), version:z.number().int().nonnegative()}),
+  z.object({action:z.literal("confirm"), version:z.number().int().nonnegative(), segmentId:z.string().cuid(), text:z.string().trim().max(10000)}),
+]);

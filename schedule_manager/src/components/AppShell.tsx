@@ -3,6 +3,7 @@ import {
   CalendarCheck,
   CalendarDays,
   CalendarRange,
+  Headphones,
   LayoutDashboard,
   LogOut,
   PlusCircle,
@@ -15,6 +16,7 @@ import { SessionUser } from "@/lib/auth-helpers";
 
 export type AppActivePath =
   | "/"
+  | "/reviews"
   | "/availability"
   | "/recordings"
   | "/admin"
@@ -40,6 +42,9 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
       key: "/availability" as const,
       icon: CalendarDays,
     },
+    ...(!isAdmin
+      ? [{ href: "/reviews", label: "文字起こしレビュー", key: "/reviews" as const, icon: Headphones }]
+      : []),
   ];
 
   const isAdminSection =
@@ -201,7 +206,7 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
 
       {/* Mobile bottom navigation */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden">
-        <div className={`grid ${isAdmin ? "grid-cols-4" : "grid-cols-2"}`}>
+        <div className={`grid ${isAdmin ? "grid-cols-4" : "grid-cols-3"}`}>
           <Link
             href="/"
             className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${
@@ -220,6 +225,12 @@ export function AppShell({ user, activePath, children }: AppShellProps) {
             <CalendarDays className="h-5 w-5" />
             <span>空き時間</span>
           </Link>
+          {!isAdmin && (
+            <Link href="/reviews" className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${activePath === "/reviews" ? "text-indigo-600" : "text-slate-500"}`}>
+              <Headphones className="h-5 w-5" />
+              文字起こし
+            </Link>
+          )}
           {isAdmin && (
             <>
               <Link
