@@ -19,6 +19,7 @@ enum RecordingStatus {
 }
 
 model User {
+  reviews SpeakerReview[]
   pendingThemes PendingTheme[]
   id            String    @id @default(cuid())
   name          String?
@@ -221,6 +222,7 @@ model Topic {
 }
 
 model Attempt {
+  reviews SpeakerReview[]
   id          String    @id @default(cuid())
   recordingId String
   recording   Recording @relation(fields: [recordingId], references: [id], onDelete: Restrict)
@@ -234,4 +236,31 @@ model Attempt {
   bookingVersion   String?
 
   @@unique([recordingId, startAt])
+}
+
+model SpeakerReview {
+  id          String @id @default(cuid())
+  attemptId   String
+  userId      String
+  version     Int @default(0)
+  submittedAt DateTime?
+  attempt     Attempt @relation(fields: [attemptId], references: [id])
+  user        User @relation(fields: [userId], references: [id])
+  segments    ReviewSegment[]
+
+  @@unique([userId, attemptId])
+}
+
+model ReviewSegment {
+  id            String @id @default(cuid())
+  reviewId      String
+  startMs       Int
+  endMs         Int
+  asrText       String
+  correctedText String?
+  reviewedAt    DateTime?
+  audio         Bytes
+  review        SpeakerReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@index([reviewId, startMs])
 }

@@ -1,5 +1,6 @@
 import { RecordingStatus, UserRole } from "@prisma/client";
-import { CalendarDays, PlusCircle } from "lucide-react";
+import { ownedReview } from "@/lib/speaker-review";
+import { CalendarDays, PlusCircle, Headphones, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { DashboardClient } from "@/components/DashboardClient";
@@ -11,12 +12,17 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const user = await requireAuth();
-  const [recordings, teams] = await Promise.all([
+  const [recordings, teams, pendingReviews] = await Promise.all([
     getAllRecordingsSummary(),
     prisma.team.findMany({
       orderBy: { name: "asc" },
       select: { id: true, name: true, color: true },
     }),
+    user.role === UserRole.ADMIN
+      ? 0
+      : prisma.speakerReview.count({
+          where: { ...ownedReview(user.id), submittedAt: null },
+        }),
   ]);
 
   const draftCount = recordings.filter(
@@ -93,6 +99,17 @@ export default async function DashboardPage() {
             </p>
           </div>
         </div>
+
+        {!isAdmin && (
+          <Link href="/reviews" className="flex items-center gap-3 rounded-2xl border border-indigo-100 bg-indigo-50 p-4 text-indigo-950 hover:bg-indigo-100">
+            <Headphones className="shrink-0 text-indigo-600" />
+            <div className="flex-1">
+              <h2 className="font-bold">文字起こしレビュー</h2>
+              <p className="mt-1 text-xs text-indigo-700">{pendingReviews ? `未提出の収録が${pendingReviews}件あります。自分の発話を確認しましょう。` : "現在、未提出のレビューはありません。"}</p>
+            </div>
+            <ChevronRight size={18} />
+          </Link>
+        )}
 
         <DashboardClient
           recordings={recordings}
